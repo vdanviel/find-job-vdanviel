@@ -1,0 +1,692 @@
+import { env } from "../config/env.ts";
+import {
+  hasSeenJob,
+  pruneOldSeenJobs,
+  recordApplication,
+  recordSeenJob,
+} from "../db/database.ts";
+import type { LLMProvider } from "../services/llm/LLMProvider.ts";
+import type { CandidateProfile } from "../services/profile/ProfileExtractor.ts";
+import type { ProfileExtractor } from "../services/profile/ProfileExtractor.ts";
+import type { JobApplicationMessage } from "../services/queue/SQSService.ts";
+import type { SQSService } from "../services/queue/SQSService.ts";
+import { ScraperManager } from "../scrapers/ScraperManager.ts";
+import { extractContactEmails } from "../scrapers/contactExtractor.ts";
+import type { JobPosting } from "../scrapers/types.ts";
+import { sha256 } from "../utils/hash.ts";
+import { cleanText, truncate } from "../utils/text.ts";
+import { fetchText } from "../utils/http.ts";
+import { notifyTelegram } from "../bot/telegram.ts";
+
+export interface JobEvaluation {
+  matchScore: number;
+  shouldApply: boolean;
+  matchReasons: string[];
+  concerns: string[];
+  missingRequirements: string[];
+  seniorityMatch: boolean;
+  locationMatch: boolean;
+  jobLanguage: string;
+  coverLetterLanguage: string;
+  summary?: string;
+}
+
+export interface ScoredJob {
+  job: JobPosting;
+  evaluation: JobEvaluation;
+}
+
+export interface DailyRoutineResult {
+  startedAt: string;
+  finishedAt: string;
+  profileSource: string;
+  keywords: string[];
+  scraped: number;
+  newJobs: number;
+  alreadySeen: number;
+  evaluated: number;
+  matched: number;
+  queued: number;
+  skippedNoContact: number;
+  skippedLowMatch: number;
+  failed: number;
+  prunedOldJobs: number;
+  matchingJobs: ScoredJob[];
+  applications: JobApplicationMessage[];
+}
+
+export interface DailyRoutineOptions {
+  profileExtractor: ProfileExtractor;
+  llm: LLMProvider | null;
+  scraperManager?: ScraperManager;
+  sqs?: SQSService;
+  query?: string;
+  notify?: (text: string) => Promise<void>;
+}
+
+export const jobEvaluationSchema = {
+  type: "object",
+  properties: {
+    matchScore: { type: "number", minimum: 0, maximum: 100 },
+    shouldApply: { type: "boolean" },
+    matchReasons: { type: "array", items: { type: "string" } },
+    concerns: { type: "array", items: { type: "string" } },
+    missingRequirements: { type: "array", items: { type: "string" } },
+    seniorityMatch: { type: "boolean" },
+    locationMatch: { type: "boolean" },
+    jobLanguage: { type: "string" },
+    coverLetterLanguage: { type: "string" },
+    summary: { type: "string" },
+  },
+  required: [
+    "matchScore",
+    "shouldApply",
+    "matchReasons",
+    "concerns",
+    "missingRequirements",
+    "seniorityMatch",
+    "locationMatch",
+    "jobLanguage",
+    "coverLetterLanguage",
+  ],
+  additionalProperties: false,
+} as const;
+
+export async function runDailyRoutine(
+  options: DailyRoutineOptions,
+): Promise<DailyRoutineResult> {
+  const startedAt = new Date().toISOString();
+  const notify = options.notify ?? notifyTelegram;
+  const scraperManager = options.scraperManager ?? new ScraperManager();
+  const prunedOldJobs = pruneOldSeenJobs(1);
+  const profile = await options.profileExtractor.reload();
+  const cvMarkdown = options.profileExtractor.cvMarkdown ||
+    await options.profileExtractor.readCvMarkdown();
+  const keywords = options.profileExtractor.getSearchKeywords(options.query);
+  const maxJobs = Math.max(1, env.MAX_JOBS_PER_RUN);
+  const minMatchScore = Math.max(0, Math.min(100, env.MIN_MATCH_SCORE));
+
+  const result: DailyRoutineResult = {
+    startedAt,
+    finishedAt: "",
+    profileSource: profile.professionalSummary ? "data/cv.md" : "empty-profile",
+    keywords,
+    scraped: 0,
+    newJobs: 0,
+    alreadySeen: 0,
+    evaluated: 0,
+    matched: 0,
+    queued: 0,
+    skippedNoContact: 0,
+    skippedLowMatch: 0,
+    failed: 0,
+    prunedOldJobs,
+    matchingJobs: [],
+    applications: [],
+  };
+
+  let scrapedJobs: JobPosting[] = [];
+  try {
+    scrapedJobs = await scraperManager.searchForProfile(
+      profile,
+      options.query,
+      Math.max(maxJobs * 3, maxJobs),
+    );
+  } catch (error) {
+    result.failed++;
+    await notify(`❌ Falha ao buscar vagas: ${formatError(error)}`).catch(() =>
+      undefined
+    );
+    result.finishedAt = new Date().toISOString();
+    return result;
+  }
+  result.scraped = scrapedJobs.length;
+
+  const unseenJobs = scrapedJobs.filter((job) => !hasSeenJob(job.id));
+  result.alreadySeen = scrapedJobs.length - unseenJobs.length;
+  result.newJobs = unseenJobs.length;
+  const jobsToEvaluate = unseenJobs.slice(0, maxJobs);
+
+  for (const job of jobsToEvaluate) {
+    try {
+      await enrichContactEmails(job);
+      const evaluation = await evaluateJobAdherence(
+        options.llm,
+        profile,
+        cvMarkdown,
+        job,
+      );
+      result.evaluated++;
+      const scored = { job, evaluation };
+      const matchScore = evaluation.matchScore;
+
+      if (matchScore < minMatchScore || !evaluation.shouldApply) {
+        result.skippedLowMatch++;
+        recordSeenJob({
+          id: job.id,
+          source: job.source,
+          sourceId: job.sourceId,
+          title: job.title,
+          company: job.company,
+          url: job.url,
+          contactEmail: job.contactEmail,
+          matchScore,
+          status: "skipped_low_match",
+          payload: scored,
+        });
+        continue;
+      }
+
+      result.matched++;
+      result.matchingJobs.push(scored);
+
+      const contactEmail = chooseContactEmail(job);
+      if (!contactEmail) {
+        result.skippedNoContact++;
+        recordSeenJob({
+          id: job.id,
+          source: job.source,
+          sourceId: job.sourceId,
+          title: job.title,
+          company: job.company,
+          url: job.url,
+          matchScore,
+          status: "matched_no_contact",
+          payload: scored,
+        });
+        continue;
+      }
+
+      if (!options.llm) {
+        throw new Error(
+          "No configured LLM provider; cannot generate personalized cover letter.",
+        );
+      }
+
+      const coverLetter = await generateCoverLetter(
+        options.llm,
+        profile,
+        cvMarkdown,
+        job,
+        evaluation,
+      );
+      const applicationId = await sha256(
+        `${job.id}\n${contactEmail}\n${job.url}`,
+      );
+      const application: JobApplicationMessage = {
+        type: "job_application",
+        id: applicationId,
+        jobId: job.id,
+        job: {
+          id: job.id,
+          source: String(job.source),
+          sourceId: job.sourceId,
+          title: job.title,
+          company: job.company,
+          description: truncate(job.description, 20_000),
+          url: job.url,
+          applyUrl: job.applyUrl,
+          location: job.location,
+          country: job.country,
+          remote: job.remote,
+          language: evaluation.jobLanguage,
+          postedAt: job.postedAt,
+          contactEmail,
+          contactEmails: job.contactEmails,
+        },
+        contactEmail,
+        recipientEmail: contactEmail,
+        subject: buildSubject(job, profile, evaluation.coverLetterLanguage),
+        coverLetter,
+        coverLetterLanguage: evaluation.coverLetterLanguage,
+        jobLanguage: evaluation.jobLanguage,
+        matchScore,
+        matchReasons: evaluation.matchReasons,
+        createdAt: new Date().toISOString(),
+      };
+
+      if (!options.sqs) {
+        throw new Error("SQSService is required to publish applications.");
+      }
+      await options.sqs.sendApplication(application);
+      result.queued++;
+      result.applications.push(application);
+      recordSeenJob({
+        id: job.id,
+        source: job.source,
+        sourceId: job.sourceId,
+        title: job.title,
+        company: job.company,
+        url: job.url,
+        contactEmail,
+        matchScore,
+        status: "queued",
+        payload: application,
+      });
+      recordApplication({
+        id: applicationId,
+        jobId: job.id,
+        status: "queued",
+        contactEmail,
+        payload: application,
+      });
+    } catch (error) {
+      result.failed++;
+      console.warn(
+        `[daily] failed for ${job.title} (${job.url}): ${formatError(error)}`,
+      );
+      await notify(
+        `⚠️ Falha processando vaga: ${job.title}\n${formatError(error)}`,
+      ).catch(() => undefined);
+    }
+  }
+
+  result.finishedAt = new Date().toISOString();
+  await notify(formatDailySummary(result)).catch((error) =>
+    console.warn(`Telegram summary failed: ${formatError(error)}`)
+  );
+  return result;
+}
+
+export async function evaluateJobAdherence(
+  llm: LLMProvider | null,
+  profile: CandidateProfile,
+  cvMarkdown: string,
+  job: JobPosting,
+  minMatchScore = env.MIN_MATCH_SCORE,
+): Promise<JobEvaluation> {
+  const fallback = heuristicEvaluation(profile, job);
+  if (!llm) return fallback;
+
+  try {
+    const raw = await llm.generateStructuredJSON<unknown>(
+      [
+        {
+          role: "system",
+          content:
+            `You evaluate job-opening adherence to a candidate's real resume.
+Use only evidence in the CV and job posting. Do not invent experience.
+- matchScore: 0-100 overall adherence considering target role, seniority, stack/skills, languages, location preferences, domain and professional fit.
+- shouldApply: true when matchScore is strong enough and no disqualifying mismatch exists.
+- matchReasons: concise concrete reasons.
+- concerns: risks or caveats.
+- missingRequirements: job requirements not evidenced in the CV.
+- seniorityMatch / locationMatch: booleans.
+- jobLanguage: ISO 639-1 code if determinable (pt, en, es, fr, de, it...), otherwise "unknown".
+- coverLetterLanguage: human-readable target language for the cover letter, e.g. "Portuguese", "English", "Spanish".
+Return JSON matching schema.`,
+        },
+        {
+          role: "user",
+          content: JSON.stringify({
+            candidateProfile: profile,
+            cvMarkdown: truncate(cvMarkdown, 50_000),
+            job: {
+              title: job.title,
+              company: job.company,
+              description: truncate(job.description, 30_000),
+              url: job.url,
+              location: job.location,
+              country: job.country,
+              remote: job.remote,
+              seniority: job.seniority,
+              tags: job.tags,
+              source: job.source,
+            },
+          }),
+        },
+      ],
+      jobEvaluationSchema,
+      { temperature: 0 },
+    );
+    return sanitizeEvaluation(raw, fallback, minMatchScore);
+  } catch (error) {
+    console.warn(
+      `LLM job evaluation failed; using heuristic evaluation: ${
+        formatError(error)
+      }`,
+    );
+    return fallback;
+  }
+}
+
+export async function generateCoverLetter(
+  llm: LLMProvider,
+  profile: CandidateProfile,
+  cvMarkdown: string,
+  job: JobPosting,
+  evaluation: JobEvaluation,
+): Promise<string> {
+  const language = evaluation.coverLetterLanguage ||
+    languageName(evaluation.jobLanguage) || "English";
+  const output = await llm.chatCompletion(
+    [
+      {
+        role: "system",
+        content: `You write concise, personalized job-application cover letters.
+Output ONLY the letter body in ${language}; no markdown, no subject line, no explanations.
+The cover letter must be in the language of the job opening. Use a professional but human tone.
+Tailor it to the job title, company, requirements and opportunities, but NEVER invent facts, employers, dates, credentials, skills, salary, work authorization or experience not supported by the CV.
+Use concrete evidence from the CV. Address the recruitment team/company neutrally. Keep it ready to send.`,
+      },
+      {
+        role: "user",
+        content: JSON.stringify({
+          targetLanguage: language,
+          jobLanguageCode: evaluation.jobLanguage,
+          candidateProfile: profile,
+          cvMarkdown: truncate(cvMarkdown, 50_000),
+          job: {
+            title: job.title,
+            company: job.company,
+            description: truncate(job.description, 30_000),
+            location: job.location,
+            url: job.url,
+            matchReasons: evaluation.matchReasons,
+            missingRequirements: evaluation.missingRequirements,
+          },
+        }),
+      },
+    ],
+    { temperature: 0.35, maxTokens: 1_800 },
+  );
+  return output.trim().replace(/^```(?:\w+)?\s*([\s\S]*?)\s*```$/i, "$1")
+    .trim();
+}
+
+export async function searchCompatibleJobs(
+  profile: CandidateProfile,
+  llm: LLMProvider | null,
+  query: string,
+  limit = 10,
+  scraperManager = new ScraperManager(),
+): Promise<ScoredJob[]> {
+  let cvMarkdown = "";
+  try {
+    cvMarkdown = await Deno.readTextFile(env.CV_MD_PATH);
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+
+  const scraped = await scraperManager.searchForProfile(
+    profile,
+    query,
+    Math.max(limit * 3, limit),
+  );
+  const output: ScoredJob[] = [];
+  const minMatchScore = Math.max(0, Math.min(100, env.MIN_MATCH_SCORE));
+
+  for (const job of scraped) {
+    await enrichContactEmails(job);
+    const evaluation = await evaluateJobAdherence(
+      llm,
+      profile,
+      cvMarkdown,
+      job,
+      minMatchScore,
+    );
+    if (evaluation.matchScore >= minMatchScore && evaluation.shouldApply) {
+      output.push({ job, evaluation });
+    }
+    try {
+      recordSeenJob({
+        id: job.id,
+        source: job.source,
+        sourceId: job.sourceId,
+        title: job.title,
+        company: job.company,
+        url: job.url,
+        contactEmail: job.contactEmail,
+        matchScore: evaluation.matchScore,
+        status: "viewed",
+        payload: { job, evaluation },
+      });
+    } catch {
+      // Search should not fail just because local history could not be updated.
+    }
+    if (output.length >= limit) break;
+  }
+
+  return output.sort((a, b) =>
+    b.evaluation.matchScore - a.evaluation.matchScore
+  ).slice(0, limit);
+}
+
+export function sanitizeEvaluation(
+  value: unknown,
+  fallback: JobEvaluation,
+  minMatchScore = env.MIN_MATCH_SCORE,
+): JobEvaluation {
+  const root = typeof value === "object" && value !== null
+    ? value as Record<string, unknown>
+    : {};
+  const matchScore = clampNumber(
+    root.matchScore ?? root.adherenceScore ?? root.score ?? fallback.matchScore,
+    0,
+    100,
+  );
+  const jobLanguage =
+    cleanText(root.jobLanguage ?? root.language ?? fallback.jobLanguage) ||
+    fallback.jobLanguage || "unknown";
+  const coverLetterLanguage = cleanText(
+    root.coverLetterLanguage ?? root.languageName ?? root.cover_language,
+  ) ||
+    languageName(jobLanguage) || fallback.coverLetterLanguage || "English";
+  return {
+    matchScore,
+    shouldApply: matchScore >= minMatchScore && matchScore > 0 &&
+      (typeof root.shouldApply === "boolean" ? root.shouldApply : true),
+    matchReasons: stringArray(
+      root.matchReasons ?? root.reasons ?? fallback.matchReasons,
+    ).slice(0, 12),
+    concerns: stringArray(root.concerns ?? fallback.concerns).slice(0, 12),
+    missingRequirements: stringArray(
+      root.missingRequirements ?? root.missing_requirements ??
+        fallback.missingRequirements,
+    ).slice(0, 12),
+    seniorityMatch: typeof root.seniorityMatch === "boolean"
+      ? root.seniorityMatch
+      : fallback.seniorityMatch,
+    locationMatch: typeof root.locationMatch === "boolean"
+      ? root.locationMatch
+      : fallback.locationMatch,
+    jobLanguage,
+    coverLetterLanguage,
+    summary: cleanText(root.summary) || fallback.summary,
+  };
+}
+
+export function heuristicEvaluation(
+  profile: CandidateProfile,
+  job: JobPosting,
+): JobEvaluation {
+  const jobText = `${job.title}\n${job.description}\n${
+    (job.tags ?? []).join(" ")
+  }`.toLowerCase();
+  const targetTerms = uniqStrings([
+    ...profile.targetPositions,
+    ...profile.stackSkills,
+    ...profile.searchKeywords,
+    ...profile.languages,
+  ]).slice(0, 50);
+  const hits = targetTerms.filter((term) =>
+    term.length > 1 && jobText.includes(term.toLowerCase())
+  );
+  const titleHit = profile.targetPositions.some((position) =>
+    position.toLowerCase().split(/\s+/).some((part) =>
+      part.length > 3 && job.title.toLowerCase().includes(part)
+    )
+  );
+  const matchScore = Math.min(
+    85,
+    Math.round((hits.length / Math.max(4, targetTerms.length)) * 70) +
+      (titleHit ? 20 : 0),
+  );
+  const jobLanguage = inferJobLanguage(job);
+  return {
+    matchScore,
+    shouldApply: matchScore >= env.MIN_MATCH_SCORE,
+    matchReasons: hits.slice(0, 8).map((term) =>
+      `Matches profile term: ${term}`
+    ),
+    concerns: hits.length
+      ? []
+      : ["Insufficient evidence of adherence in local keyword matching."],
+    missingRequirements: [],
+    seniorityMatch: true,
+    locationMatch: true,
+    jobLanguage,
+    coverLetterLanguage: languageName(jobLanguage),
+  };
+}
+
+export function inferJobLanguage(job: JobPosting): string {
+  if (job.language) return job.language.slice(0, 8);
+  const text = `${job.title}\n${job.description}`.toLowerCase();
+  if (
+    /\b(vaga|empresa|requisitos|experiência|experiencia|desenvolvedor|remoto|salário|salario)\b/
+      .test(text)
+  ) return "pt";
+  if (
+    /\b(we are looking|requirements|responsibilities|experience|developer|remote|salary)\b/
+      .test(text)
+  ) return "en";
+  if (
+    /\b(buscamos|empresa|requisitos|experiencia|desarrollador|remoto)\b/.test(
+      text,
+    )
+  ) return "es";
+  if (
+    /\b(nous recherchons|poste|expérience|entreprise|télétravail)\b/.test(text)
+  ) return "fr";
+  if (
+    /\b(wir suchen|anforderungen|erfahrung|unternehmen|homeoffice)\b/.test(text)
+  ) return "de";
+  return job.country === "Brazil" ? "pt" : "en";
+}
+
+export function languageName(codeOrName: string): string {
+  const value = codeOrName.trim();
+  const normalized = value.toLowerCase();
+  const names: Record<string, string> = {
+    pt: "Portuguese",
+    "pt-br": "Portuguese",
+    pt_br: "Portuguese",
+    portuguese: "Portuguese",
+    en: "English",
+    english: "English",
+    es: "Spanish",
+    spanish: "Spanish",
+    fr: "French",
+    french: "French",
+    de: "German",
+    german: "German",
+    it: "Italian",
+    italian: "Italian",
+    unknown: "English",
+  };
+  return names[normalized] ?? (value || "English");
+}
+
+async function enrichContactEmails(job: JobPosting): Promise<void> {
+  const emails = chooseContactEmail(job)
+    ? [chooseContactEmail(job)!, ...(job.contactEmails ?? [])]
+    : job.contactEmails ?? [];
+  let contactEmails = extractContactEmails(
+    emails,
+    job.contactEmail ?? "",
+    job.description,
+    job.raw,
+    job.url,
+    job.applyUrl,
+  );
+
+  if (!contactEmails.length && job.url) {
+    try {
+      const html = await fetchText(job.url, { timeoutMs: 20_000 });
+      contactEmails = extractContactEmails(html, job.url);
+    } catch (error) {
+      console.warn(
+        `Contact discovery failed for ${job.url}: ${formatError(error)}`,
+      );
+    }
+  }
+
+  job.contactEmails = contactEmails;
+  job.contactEmail = contactEmails[0];
+}
+
+function chooseContactEmail(job: JobPosting): string | undefined {
+  const emails = extractContactEmails(
+    job.contactEmails ?? [],
+    job.contactEmail ?? "",
+    job.description,
+    job.applyUrl,
+    job.url,
+  );
+  return emails[0];
+}
+
+function buildSubject(
+  job: JobPosting,
+  profile: CandidateProfile,
+  language: string,
+): string {
+  const name = profile.name ? ` - ${profile.name}` : "";
+  const company = job.company ? ` at ${job.company}` : "";
+  if (/portuguese/i.test(language)) {
+    return `Candidatura${name} - ${job.title}${
+      job.company ? ` na ${job.company}` : ""
+    }`;
+  }
+  if (/spanish/i.test(language)) {
+    return `Candidatura${name} - ${job.title}${company}`;
+  }
+  return `Application${name} - ${job.title}${company}`;
+}
+
+function formatDailySummary(result: DailyRoutineResult): string {
+  return [
+    "📋 Rotina diária de vagas concluída",
+    `Vagas lidas: ${result.scraped}`,
+    `Novas: ${result.newJobs}`,
+    `Já vistas: ${result.alreadySeen}`,
+    `Avaliadas: ${result.evaluated}`,
+    `Compatíveis: ${result.matched}`,
+    `Enviadas para SQS: ${result.queued}`,
+    `Compatíveis sem email público: ${result.skippedNoContact}`,
+    `Score baixo: ${result.skippedLowMatch}`,
+    `Falhas: ${result.failed}`,
+    `Vagas antigas removidas: ${result.prunedOldJobs}`,
+    result.keywords.length
+      ? `Keywords: ${result.keywords.slice(0, 10).join(", ")}`
+      : "Keywords: (perfil vazio)",
+  ].join("\n");
+}
+
+function stringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return typeof value === "string" && value.trim() ? [value.trim()] : [];
+  }
+  return value.map((item) => cleanText(item)).filter(Boolean);
+}
+
+function uniqStrings(values: string[]): string[] {
+  const seen = new Set<string>();
+  return values.map(cleanText).filter((value) => {
+    const key = value.toLowerCase();
+    if (!value || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function clampNumber(value: unknown, min: number, max: number): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(parsed)) return min;
+  return Math.max(min, Math.min(max, parsed));
+}
+
+function formatError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

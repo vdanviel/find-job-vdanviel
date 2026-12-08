@@ -1,0 +1,84 @@
+name: Deploy to Lightsail via SSM
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+  SSM_INSTANCE_ID: ${{ vars.SSM_INSTANCE_ID }}
+  APP_DIR: ${{ vars.APP_DIR }}
+
+jobs:
+  checks:
+    name: Code Quality & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Run deno fmt --check
+        run: deno fmt --check
+
+      - name: Run deno check
+        run: deno check src/main.ts
+
+      - name: Run deno test
+        run: deno test --allow-read --allow-write --allow-env --allow-net --allow-ffi --allow-sys tests/
+
+      - name: Run deno lint
+        run: deno lint
+
+      - name: Build Docker image (no push)
+        run: docker build -t find-job-vdanviel:test .
+
+  deploy:
+    name: Deploy via SSM
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Send deploy command via SSM
+        id: ssm_send
+        run: |
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "${SSM_INSTANCE_ID}" \
+            --document-name "AWS-RunShellScript" \
+            --parameters "commands=[\"cd ${APP_DIR} && git pull --ff-only origin main && docker compose up -d --build --remove-orphans\"]" \
+            --query "Command.CommandId" \
+            --output text)
+          echo "command_id=$COMMAND_ID" >> $GITHUB_OUTPUT
+
+      - name: Wait for SSM command completion
+        run: |
+          aws ssm wait command-executed \
+            --command-id "${{ steps.ssm_send.outputs.command_id }}" \
+            --instance-id "${SSM_INSTANCE_ID}"
+
+      - name: Get SSM command invocation output
+        run: |
+          aws ssm get-command-invocation \
+            --command-id "${{ steps.ssm_send.outputs.command_id }}" \
+            --instance-id "${SSM_INSTANCE_ID}" \
+            --query "StandardOutputContent" \
+            --output text

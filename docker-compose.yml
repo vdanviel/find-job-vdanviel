@@ -1,0 +1,54 @@
+services:
+  app:
+    build: .
+    container_name: find-job-vdanviel
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_PROFILE: ${AWS_PROFILE:-}
+      SQS_QUEUE_URL: ${SQS_QUEUE_URL:-}
+      SQS_DLQ_URL: ${SQS_DLQ_URL:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      ALLOWED_CHAT_ID: ${ALLOWED_CHAT_ID:-}
+      REQUIRE_TELEGRAM_APPROVAL: ${REQUIRE_TELEGRAM_APPROVAL:-false}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-find-job-vdanviel}
+      SMTP_AUTH: ${SMTP_AUTH:-true}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-}
+      MAX_EMAILS_PER_DAY: ${MAX_EMAILS_PER_DAY:-40}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-openai/gpt-4o-mini}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://localhost:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-anthropic.claude-3-5-sonnet-20241022-v2:0}
+      DAILY_CRON: ${DAILY_CRON:-0 9 * * *}
+      MIN_MATCH_SCORE: ${MIN_MATCH_SCORE:-70}
+      MAX_JOBS_PER_RUN: ${MAX_JOBS_PER_RUN:-50}
+      DB_PATH: /app/db/find-job-vdanviel.db
+      CV_MD_PATH: /app/data/cv.md
+      CV_PDF_PATH: /app/data/cv.pdf
+    volumes:
+      # Candidate-agnostic inputs: data/cv.md and optional data/cv.pdf.
+      - ./data:/app/data
+      # SQLite history, profile cache and sent-email idempotency.
+      - app_db:/app/db
+      # Optional local development mount. Remove if you use EC2 instance role/IMDSv2
+      # or any other part of the AWS Default Credential Provider Chain.
+      - ${HOME}/.aws:/root/.aws:ro
+    # No AWS credentials are passed explicitly. In production use an EC2 instance
+    # role; AWS SDK v3 will use IMDSv2 transparently. Do not set AWS_ACCESS_KEY_ID
+    # or AWS_SECRET_ACCESS_KEY unless you intentionally use environment credentials.
+
+volumes:
+  app_db:

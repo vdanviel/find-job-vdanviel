@@ -1,0 +1,211 @@
+import { env, loadDotEnv } from "./config/env.ts";
+import {
+  closeDatabase,
+  initDatabase,
+  pruneOldSeenJobs,
+} from "./db/database.ts";
+import { LLMFactory } from "./services/llm/LLMFactory.ts";
+import type { LLMProvider } from "./services/llm/LLMProvider.ts";
+import {
+  ProfileExtractor,
+  startCvWatcher,
+} from "./services/profile/ProfileExtractor.ts";
+import { searchCompatibleJobs } from "./jobs/dailyRoutine.ts";
+import { runDailyRoutine } from "./jobs/dailyRoutine.ts";
+import type { DailyRoutineResult } from "./jobs/dailyRoutine.ts";
+import {
+  notifyTelegram,
+  startTelegramBot,
+  stopTelegramBot,
+} from "./bot/telegram.ts";
+import { SQSService } from "./services/queue/SQSService.ts";
+import { ScraperManager } from "./scrapers/ScraperManager.ts";
+import { startSQSConsumer } from "./workers/sqsConsumer.ts";
+
+let dailyRunning = false;
+
+export async function main(): Promise<void> {
+  await loadDotEnv(".env");
+
+  // Runtime contract. AWS credentials are intentionally not checked here;
+  // AWS SDK v3 resolves env/shared config/SSO/process/web identity/IMDSv2/etc.
+  requireRuntimeEnv("SQS_QUEUE_URL");
+  requireRuntimeEnv("SQS_DLQ_URL");
+  requireRuntimeEnv("TELEGRAM_BOT_TOKEN");
+  requireRuntimeEnv("ALLOWED_CHAT_ID");
+  requireRuntimeEnv("SMTP_HOST");
+  if (env.SMTP_AUTH) {
+    requireRuntimeEnv("SMTP_USER");
+    requireRuntimeEnv("SMTP_PASS");
+  }
+  if (!env.SMTP_FROM) {
+    throw new Error(
+      "Missing required environment variable: SMTP_FROM or SMTP_USER",
+    );
+  }
+
+  await Deno.mkdir(dbDirectory(env.DB_PATH), { recursive: true });
+  const dataDir = dirname(env.CV_MD_PATH);
+  await Deno.mkdir(dataDir, { recursive: true });
+  await initDatabase(env.DB_PATH);
+  const prunedAtStartup = pruneOldSeenJobs(1);
+  if (prunedAtStartup) {
+    console.info(`Pruned ${prunedAtStartup} viewed jobs older than one month.`);
+  }
+
+  let llm: LLMProvider | null = null;
+  let llmConfigurationError: string | null = null;
+  try {
+    llm = LLMFactory.create();
+    console.info(`LLM provider configured: ${env.LLM_PROVIDER}`);
+  } catch (error) {
+    // Keep the process observable and useful, but daily application generation
+    // requires a working LLM. No fake personalized letters are sent.
+    llmConfigurationError = formatError(error);
+    console.error(`LLM provider not configured: ${llmConfigurationError}`);
+  }
+
+  const profileExtractor = new ProfileExtractor(
+    llm,
+    env.CV_MD_PATH,
+    async (profile) => {
+      await notifyTelegram(
+        `📄 CV atualizado. Perfil reextraído.\nCargos: ${
+          profile.targetPositions.join(", ") || "(não informado)"
+        }\nSkills: ${
+          profile.stackSkills.slice(0, 10).join(", ") || "(não informado)"
+        }`,
+      ).catch(() => undefined);
+    },
+  );
+
+  await profileExtractor.reload();
+  console.info(`CV profile loaded from ${env.CV_MD_PATH}.`);
+  console.info(`CV PDF attachment expected at ${env.CV_PDF_PATH}.`);
+
+  const scraperManager = new ScraperManager();
+  const sqs = new SQSService();
+
+  const runDailySafe = async (query?: string): Promise<DailyRoutineResult> => {
+    if (dailyRunning) throw new Error("Daily routine is already running.");
+    dailyRunning = true;
+    try {
+      return await runDailyRoutine({
+        profileExtractor,
+        llm,
+        scraperManager,
+        sqs,
+        query,
+      });
+    } finally {
+      dailyRunning = false;
+    }
+  };
+
+  startTelegramBot({
+    profileExtractor,
+    llm,
+    runDaily: () => runDailySafe(),
+    runSearch: async (query, limit = 10) => {
+      const profile = await profileExtractor.getProfile();
+      return await searchCompatibleJobs(
+        profile,
+        llm,
+        query,
+        limit,
+        scraperManager,
+      );
+    },
+    getProfile: () => profileExtractor.getProfile(),
+  });
+
+  if (llmConfigurationError) {
+    await notifyTelegram(`⚠️ LLM não configurado: ${llmConfigurationError}`)
+      .catch(() => undefined);
+  }
+
+  const cvWatcher = startCvWatcher(profileExtractor, env.CV_MD_PATH);
+  const stopConsumer = await startSQSConsumer(sqs);
+
+  // Daily scheduled routine. Deno.cron requires `--unstable-cron` on Deno 2.x
+  // versions where it has not been stabilized; deno.json tasks include it.
+  Deno.cron("daily-job-search-and-applications", env.DAILY_CRON, async () => {
+    if (dailyRunning) {
+      console.warn(
+        "Skipping scheduled daily routine because a run is already in progress.",
+      );
+      return;
+    }
+    try {
+      await runDailySafe();
+    } catch (error) {
+      console.error(`Scheduled daily routine failed: ${formatError(error)}`);
+      await notifyTelegram(
+        `❌ Rotina diária agendada falhou: ${formatError(error)}`,
+      ).catch(() => undefined);
+    }
+  });
+
+  // Housekeeping routine: viewed-job history older than one month is removed.
+  // The daily routine also runs this cleanup; this separate cron keeps it
+  // hourly-safe and visible in scheduled deployments. We run it at 03:17 daily.
+  Deno.cron("prune-viewed-jobs-older-than-one-month", "17 3 * * *", () => {
+    try {
+      const removed = pruneOldSeenJobs(1);
+      console.info(`Pruned ${removed} viewed jobs older than one month.`);
+    } catch (error) {
+      console.warn(`Viewed-job pruning failed: ${formatError(error)}`);
+    }
+  });
+
+  const shutdown = async (signal: string) => {
+    console.info(`Received ${signal}; shutting down.`);
+    try {
+      cvWatcher.close();
+    } catch { /* noop */ }
+    stopConsumer();
+    await stopTelegramBot().catch(() => undefined);
+    await sqs.close().catch(() => undefined);
+    closeDatabase();
+  };
+  Deno.addSignalListener("SIGINT", () => void shutdown("SIGINT"));
+  Deno.addSignalListener("SIGTERM", () => void shutdown("SIGTERM"));
+
+  await notifyTelegram(
+    `🚀 find-job-vdanviel iniciado.\nCV: ${env.CV_MD_PATH}\nCron: ${env.DAILY_CRON}\nLLM: ${env.LLM_PROVIDER}`,
+  ).catch(() => undefined);
+  console.info("find-job-vdanviel ready.");
+}
+
+function requireRuntimeEnv(name: string): void {
+  if (!Deno.env.get(name)) {
+    throw new Error(`Missing required environment variable: ${name}`);
+  }
+}
+
+function dbDirectory(dbPath: string): string {
+  if (dbPath === ":memory:") return ".";
+  return dirname(dbPath);
+}
+
+function dirname(path: string): string {
+  const normalized = path.replace(/\/+$/, "");
+  const index = normalized.lastIndexOf("/");
+  if (index === -1) return ".";
+  if (index === 0) return "/";
+  return normalized.slice(0, index);
+}
+
+function formatError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+if (import.meta.main) {
+  try {
+    await main();
+  } catch (error) {
+    console.error(formatError(error));
+    closeDatabase();
+    Deno.exit(1);
+  }
+}

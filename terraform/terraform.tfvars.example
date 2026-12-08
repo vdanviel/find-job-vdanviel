@@ -1,0 +1,36 @@
+# Copy to terraform.tfvars for local use. Keep real terraform.tfvars uncommitted.
+# This file contains placeholders only; secrets do not belong in tfvars, user_data,
+# Terraform outputs, or committed state. Provide secrets to the app runtime only.
+
+region                        = "us-east-1"
+name_prefix                   = "find-job-vdanviel"
+environment                   = "production"
+availability_zone             = "us-east-1a"
+blueprint_id                  = "ubuntu_24_04"
+bundle_id                     = "nano_3_0"
+# key_pair_name               = "existing-lightsail-key-pair" # optional browser SSH before closing default ports
+
+ssm_activation_registration_limit = 5
+ssm_activation_expiration_days    = 30
+
+github_repository             = "owner/repo"          # e.g., "myorg/find-job-vdanviel"
+github_deploy_branch          = "main"
+
+# SQS values matching app SQS_* variables.
+visibility_timeout_seconds = 600
+receive_wait_time_seconds  = 20
+max_receive_count          = 3
+
+# Optional Bedrock. Requires separate Bedrock model access + verified model/profile
+# + IAM resource access. This does not create a Bedrock model or inference profile.
+enable_bedrock   = false
+bedrock_model_id = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+# bedrock_resource_arns = [
+#   "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-3-5-sonnet-20241022-v2:0",
+#   # Optional verified inference-profile + all required underlying foundation models:
+#   # "arn:aws:bedrock:us-east-1:111122223333:inference-profile/PROFILE_ID",
+# ]
+
+tags = {
+  # Owner = "team-name" # placeholder; no secrets
+}

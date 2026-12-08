@@ -1,0 +1,60 @@
+.env
+.env.*
+!.env.example
+node_modules/
+npm/
+.deno/
+.deno-cache/
+.deno-coverage/
+.tmp/
+coverage/
+db/*
+!db/.gitkeep
+data/cv.pdf
+*.log
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.DS_Store
+
+# Terraform local cache + state
+.terraform/
+.terraform.tfstate.lock.info
+terraform.tfstate
+terraform.tfstate.backup
+terraform.tfstate.*
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+*.tfstate.*.backup
+
+# Terraform variables + saved plans
+*.tfvars
+*.tfvars.json
+*.auto.tfvars
+*.auto.tfvars.json
+!terraform.tfvars.example
+!*.tfvars.example
+*.tfplan
+*.plan
+tfplan
+
+# Terraform crash logs + local overrides
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Terraform dependency lock file is intentionally committed.
+!.terraform.lock.hcl
+
+# GitHub Actions local workflow runs (if any)
+.github/workflows/*.yml.local
+
+# IDE/editor
+.vscode/
+.idea/
+*.swp
+*.swo

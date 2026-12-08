@@ -1,0 +1,47 @@
+.git
+.opencode
+PROMPT
+node_modules
+npm
+.deno
+.deno-cache
+.deno-coverage
+.tmp
+coverage
+db/*
+!db/.gitkeep
+data/cv.pdf
+.env
+.env.*
+!.env.example
+*.log
+
+# Terraform caches, local state, variables, plans + artifacts
+.terraform
+.terraform.tfstate.lock.info
+terraform.tfstate
+terraform.tfstate.backup
+terraform.tfstate.*
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+*.tfstate.*.backup
+*.tfvars
+*.tfvars.json
+*.auto.tfvars
+*.auto.tfvars.json
+*.tfplan
+*.plan
+tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# GitHub Actions workflow files (not needed in build context)
+.github
+
+# Lock file is intentionally NOT ignored for reproducible builds
+!.terraform.lock.hcl
