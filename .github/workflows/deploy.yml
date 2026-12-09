@@ -63,9 +63,9 @@ jobs:
           payload = token.split(".")[1]
           payload += "=" * (-len(payload) % 4)
           claims = json.loads(base64.urlsafe_b64decode(payload))
-          print(f"aud={claims.get(\"aud\")}")
-          print(f"sub={claims.get(\"sub\")}")
-          print(f"iss={claims.get(\"iss\")}")
+          print("aud={}".format(claims.get("aud")))
+          print("sub={}".format(claims.get("sub")))
+          print("iss={}".format(claims.get("iss")))
           ' "$RESPONSE"
 
       - name: Configure AWS credentials via OIDC
