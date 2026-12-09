@@ -1,7 +1,7 @@
 variable "region" {
   description = "AWS region for SQS, Lightsail, SSM, Bedrock IAM resources, and app AWS_REGION."
   type        = string
-  default     = "us-east-1"
+  default     = "us-east-2"
 
   validation {
     condition     = can(regex("^[a-z0-9-]+$", var.region))

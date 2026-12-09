@@ -24,6 +24,6 @@ resource "aws_ssm_activation" "hybrid" {
   description        = "SSM hybrid activation for ${var.name_prefix} Lightsail instance"
   iam_role           = aws_iam_role.ssm_hybrid.name
   registration_limit = var.ssm_activation_registration_limit
-  expiration_date    = timeadd(timestamp(), format("%dh", var.ssm_activation_expiration_days * 24))
+  expiration_date    = "2027-01-08T18:47:25Z"
   tags               = local.common_tags
 }
