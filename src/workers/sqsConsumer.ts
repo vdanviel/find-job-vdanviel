@@ -72,6 +72,9 @@ export async function processSQSMessage(
   message: SQSMessage,
   sqs: SQSService,
   mailer: SMTPMailer,
+  requestApproval: (
+    application: JobApplicationMessage,
+  ) => Promise<JobApplicationMessage | null> = requestTelegramApproval,
 ): Promise<ProcessOutcome> {
   let application: JobApplicationMessage;
   try {
@@ -113,13 +116,15 @@ export async function processSQSMessage(
   }
 
   try {
+    let applicationToSend: JobApplicationMessage = {
+      ...application,
+      contactEmail: recipientEmail,
+      recipientEmail,
+    };
+
     if (env.REQUIRE_TELEGRAM_APPROVAL) {
-      const approved = await requestTelegramApproval({
-        ...application,
-        contactEmail: recipientEmail,
-        recipientEmail,
-      });
-      if (!approved) {
+      const approvedApplication = await requestApproval(applicationToSend);
+      if (!approvedApplication) {
         recordApplication({
           id: applicationId,
           jobId: application.jobId,
@@ -133,16 +138,18 @@ export async function processSQSMessage(
         ).catch(() => undefined);
         return "delete";
       }
+
+      applicationToSend = {
+        ...approvedApplication,
+        contactEmail: recipientEmail,
+        recipientEmail,
+      };
     }
 
     await notifyTelegram(
       `📨 Enviando candidatura: ${application.job.title} → ${recipientEmail}`,
     ).catch(() => undefined);
-    const result = await mailer.sendApplication({
-      ...application,
-      contactEmail: recipientEmail,
-      recipientEmail,
-    });
+    const result = await mailer.sendApplication(applicationToSend);
 
     // Record idempotency only after SMTP accepted the message. A unique DB key
     // prevents duplicate records; `isEmailSent` prevents duplicate sends.
@@ -150,8 +157,8 @@ export async function processSQSMessage(
       id: applicationId,
       jobId: application.jobId,
       contactEmail: recipientEmail,
-      subject: application.subject,
-      coverLetter: application.coverLetter,
+      subject: applicationToSend.subject,
+      coverLetter: applicationToSend.coverLetter,
       gmailMessageId: result.messageId,
     });
     recordApplication({
@@ -159,9 +166,9 @@ export async function processSQSMessage(
       jobId: application.jobId,
       status: "sent",
       contactEmail: recipientEmail,
-      payload: { application, result },
+      payload: { application: applicationToSend, result },
     });
-    markSeenJobStatus(application.jobId, "sent", application.matchScore);
+    markSeenJobStatus(application.jobId, "sent", applicationToSend.matchScore);
 
     await notifyTelegram(
       [

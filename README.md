@@ -42,14 +42,15 @@ generated emails.
 - **Telegram** (`grammy`)
   - Incoming messages are accepted from any chat; `ALLOWED_CHAT_ID` receives
     app-initiated notifications and approval requests.
-  - Commands: `/start`, `/help`, `/profile`, `/refresh`, `/search`, `/jobs`,
-    `/daily`, `/status`, `/stats`, `/prune`.
+  - Commands: `/start`, `/help`, `/id`, `/profile`, `/refresh`, `/search`,
+    `/jobs`, `/daily`, `/status`, `/stats`, `/prune`.
   - Free conversation and natural-language job search.
   - Brazil + abroad searches.
   - Notifications for queued/sent/failed/duplicate/skipped applications, daily
     summary, CV updates.
-  - Optional per-message **approval/rejection** with inline buttons
-    (`REQUIRE_TELEGRAM_APPROVAL=true`).
+  - Optional per-message **approval/rejection/editing** with inline buttons
+    (`REQUIRE_TELEGRAM_APPROVAL=true`); **Editar** replaces only the email body,
+    redisplays it, and still requires explicit approval before SMTP.
 - **Daily `Deno.cron` routine**
   - Schedule `DAILY_CRON` (default `0 9 * * *`).
   - Scrape new jobs using keywords/languages derived from the CV plus runtime
@@ -523,16 +524,27 @@ your provider. `SMTP_FROM` falls back to `SMTP_USER`. With `SMTP_AUTH=false`,
 
 1. Create a bot with BotFather; copy `TELEGRAM_BOT_TOKEN`.
 2. Find the numeric chat id that should receive app-initiated notifications and
-   approval requests. Options: use a trusted chat-id bot, query Telegram Bot API
-   `getUpdates`, or temporarily log `ctx.chat.id`. Group ids can be negative.
+   approval requests. Send `/id` to the bot in the target chat and use the
+   returned `chat_id`; trusted chat-id bots, Telegram Bot API `getUpdates`, or
+   logging `ctx.chat.id` also work. Group ids can be negative.
 3. Set `ALLOWED_CHAT_ID`. Incoming messages are not restricted; this chat
    receives notifications/approvals. Command responses are sent to the chat
-   where each command was sent.
+   where each command was sent. Daily-routine messages are also sent to every
+   chat recorded in `telegram_chats`, including chats the bot has received
+   messages from after this feature was enabled; chats recorded only before it
+   was enabled cannot be recovered automatically. `ALLOWED_CHAT_ID` and chats
+   recorded in `telegram_chats` are deduplicated. Per-application approvals and
+   other app-initiated notifications outside the daily routine still use
+   `ALLOWED_CHAT_ID`.
 4. `REQUIRE_TELEGRAM_APPROVAL=false`: matching jobs with public contact email
    are sent automatically after SQS processing.
    `REQUIRE_TELEGRAM_APPROVAL=true`: each email waits for **✅ Aprovar e
-   enviar** or **❌ Rejeitar**; timeout means no send.
-   `APPROVAL_TIMEOUT_MINUTES=60`.
+   enviar**, **✏️ Editar** or **❌ Rejeitar**; timeout means no send. **Editar**
+   receives replacement plain-text for `coverLetter`, preserves its formatting,
+   redisplays the full letter, and requires a new explicit approval. Only the
+   body is editable; subject, recipient, job, language and attachment are
+   unchanged. The actual edited body is sent and recorded. The approval timeout
+   is not reset while editing. `APPROVAL_TIMEOUT_MINUTES=60`.
 5. Commands are registered in `src/bot/telegram.ts`; no webhook is required. The
    bot uses long polling.
 6. Recommended production setting: `REQUIRE_TELEGRAM_APPROVAL=true` for initial

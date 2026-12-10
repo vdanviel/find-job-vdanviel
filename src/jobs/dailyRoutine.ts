@@ -16,7 +16,7 @@ import type { JobPosting } from "../scrapers/types.ts";
 import { sha256 } from "../utils/hash.ts";
 import { cleanText, truncate } from "../utils/text.ts";
 import { fetchText } from "../utils/http.ts";
-import { notifyTelegram } from "../bot/telegram.ts";
+import { notifyTelegramToAllKnownChats } from "../bot/telegram.ts";
 
 export interface JobEvaluation {
   matchScore: number;
@@ -96,7 +96,7 @@ export async function runDailyRoutine(
   options: DailyRoutineOptions,
 ): Promise<DailyRoutineResult> {
   const startedAt = new Date().toISOString();
-  const notify = options.notify ?? notifyTelegram;
+  const notify = options.notify ?? notifyTelegramToAllKnownChats;
   const scraperManager = options.scraperManager ?? new ScraperManager();
   const prunedOldJobs = pruneOldSeenJobs(1);
   const profile = await options.profileExtractor.reload();

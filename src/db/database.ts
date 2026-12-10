@@ -93,6 +93,13 @@ CREATE TABLE IF NOT EXISTS applications (
 
 CREATE INDEX IF NOT EXISTS idx_applications_job ON applications(job_id);
 CREATE INDEX IF NOT EXISTS idx_applications_status ON applications(status);
+
+CREATE TABLE IF NOT EXISTS telegram_chats (
+  chat_id TEXT PRIMARY KEY,
+  chat_type TEXT,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL
+);
 `;
 
 export async function initDatabase(
@@ -229,6 +236,30 @@ export function pruneOldSeenJobs(maxAgeMonths = 1): number {
     [cutoff.toISOString()],
   );
   return result.changes;
+}
+
+export function recordTelegramChat(
+  chatId: number | string,
+  chatType?: string,
+): void {
+  const normalizedChatId = String(chatId).trim();
+  if (!normalizedChatId) return;
+  const now = new Date().toISOString();
+  run(
+    `INSERT INTO telegram_chats (chat_id, chat_type, first_seen_at, last_seen_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(chat_id) DO UPDATE SET
+       last_seen_at = excluded.last_seen_at,
+       chat_type = COALESCE(excluded.chat_type, telegram_chats.chat_type)`,
+    [normalizedChatId, chatType ?? null, now, now],
+  );
+}
+
+export function listKnownTelegramChatIds(): string[] {
+  return all<{ chat_id: string }>(
+    `SELECT chat_id FROM telegram_chats
+     ORDER BY first_seen_at ASC, chat_id ASC`,
+  ).map((row) => row.chat_id);
 }
 
 export function getProfileCache(): ProfileCacheRow | null {

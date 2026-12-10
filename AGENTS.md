@@ -116,8 +116,9 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 - **Commands**: `/start`, `/help`, `/profile`, `/refresh`, `/search`, `/jobs`,
   `/daily`, `/status`, `/stats`, `/prune`
 - **Free conversation**: Natural language job search
-- **Approval flow**: `REQUIRE_TELEGRAM_APPROVAL=true` → inline buttons ✅/❌ per
-  message
+- **Approval flow**: `REQUIRE_TELEGRAM_APPROVAL=true` → inline buttons ✅/✏️/❌
+  per message; editing replaces only `coverLetter`, redisplays it, and requires
+  explicit approval; actual edited body is sent and recorded
 - **Notifications**: Queued/sent/failed/duplicate/skipped, daily summary, CV
   updates
 

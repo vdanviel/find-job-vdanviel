@@ -3,7 +3,9 @@ import { env } from "../config/env.ts";
 import {
   getSeenJobCount,
   getSentEmailCount,
+  listKnownTelegramChatIds,
   pruneOldSeenJobs,
+  recordTelegramChat,
 } from "../db/database.ts";
 import type { ScoredJob } from "../jobs/dailyRoutine.ts";
 import type { DailyRoutineResult } from "../jobs/dailyRoutine.ts";
@@ -22,14 +24,17 @@ export interface TelegramServices {
 }
 
 interface PendingApproval {
-  resolve: (approved: boolean) => void;
+  application: JobApplicationMessage;
+  resolve: (approvedApplication: JobApplicationMessage | null) => void;
   timer: ReturnType<typeof setTimeout>;
 }
 
 let bot: Bot | null = null;
+let botId: number | null = null;
 let botStarted = false;
 let services: TelegramServices | null = null;
 const pendingApprovals = new Map<string, PendingApproval>();
+const pendingEdits = new Map<string, string>();
 const conversationHistory: Array<
   { role: "user" | "assistant"; content: string }
 > = [];
@@ -51,10 +56,12 @@ export function startTelegramBot(
   registerHandlers(bot);
   botStarted = true;
   void bot.start({
-    onStart: (botInfo) =>
+    onStart: (botInfo) => {
+      botId = botInfo.id;
       console.info(
         `Telegram bot @${botInfo.username} started; notifications to chat ${notificationChatId}; incoming chats not restricted.`,
-      ),
+      );
+    },
   }).catch((error) => {
     botStarted = false;
     console.error(`Telegram bot stopped: ${formatError(error)}`);
@@ -63,14 +70,14 @@ export function startTelegramBot(
 }
 
 export async function stopTelegramBot(): Promise<void> {
-  for (const [token, pending] of pendingApprovals) {
-    clearTimeout(pending.timer);
-    pending.resolve(false);
-    pendingApprovals.delete(token);
+  for (const token of [...pendingApprovals.keys()]) {
+    settlePendingApproval(token, null);
   }
+  pendingEdits.clear();
   if (bot && botStarted) await bot.stop().catch(() => undefined);
   botStarted = false;
   bot = null;
+  botId = null;
 }
 
 export async function notifyTelegram(text: string): Promise<void> {
@@ -86,11 +93,49 @@ export async function sendTelegramMessage(
     return;
   }
   const chatId = telegramChatId();
-  if (!chatId) return;
+  if (chatId === null) return;
 
+  await sendTelegramChunksToChat(bot, chatId, text, keyboard);
+}
+
+export async function notifyTelegramToAllKnownChats(
+  text: string,
+): Promise<void> {
+  const telegram = bot;
+  if (!telegram) {
+    console.info(`[telegram disabled] ${text.slice(0, 500)}`);
+    return;
+  }
+
+  const recipients = knownTelegramChatRecipients();
+  if (!recipients.length) return;
+
+  const results = await Promise.allSettled(
+    recipients.map((chatId) =>
+      sendTelegramChunksToChat(telegram, chatId, text)
+    ),
+  );
+  for (let i = 0; i < results.length; i++) {
+    const result = results[i];
+    if (result.status === "rejected") {
+      console.warn(
+        `Telegram broadcast failed for chat ${String(recipients[i])}: ${
+          formatError(result.reason)
+        }`,
+      );
+    }
+  }
+}
+
+async function sendTelegramChunksToChat(
+  telegram: Bot,
+  chatId: number | string,
+  text: string,
+  keyboard?: InlineKeyboard,
+): Promise<void> {
   const chunks = splitTelegramMessage(text);
   for (let i = 0; i < chunks.length; i++) {
-    await bot.api.sendMessage(chatId, chunks[i], {
+    await telegram.api.sendMessage(chatId, chunks[i], {
       ...(i === chunks.length - 1 && keyboard
         ? { reply_markup: keyboard }
         : {}),
@@ -98,35 +143,144 @@ export async function sendTelegramMessage(
   }
 }
 
+export function knownTelegramChatRecipients(): Array<number | string> {
+  const recipients: Array<number | string> = [];
+  const add = (chatId: number | string | null): void => {
+    if (chatId === null) return;
+    if (botId !== null && String(chatId) === String(botId)) return;
+    const key = String(chatId);
+    if (recipients.some((recipient) => String(recipient) === key)) return;
+    recipients.push(chatId);
+  };
+
+  try {
+    for (const chatId of listKnownTelegramChatIds()) {
+      add(rawTelegramChatId(chatId));
+    }
+  } catch (error) {
+    console.warn(`Failed to list known Telegram chats: ${formatError(error)}`);
+  }
+  add(telegramChatId());
+  return recipients;
+}
+
 export async function requestTelegramApproval(
   application: JobApplicationMessage,
-): Promise<boolean> {
+): Promise<JobApplicationMessage | null> {
   if (!bot) {
     console.warn(
       `Telegram approval requested but bot is not running for application ${application.id}.`,
     );
-    return false;
+    return null;
   }
 
   const chatId = telegramChatId();
-  if (!chatId) return false;
+  if (chatId === null) return null;
   const token = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
-  const keyboard = new InlineKeyboard()
-    .text("✅ Aprovar e enviar", `approve:${token}`)
-    .text("❌ Rejeitar", `reject:${token}`);
-  const details = formatApplicationForApproval(application);
 
-  await sendTelegramMessage(details, keyboard);
-  return await new Promise<boolean>((resolve) => {
+  const resultPromise = new Promise<JobApplicationMessage | null>((resolve) => {
     const timer = setTimeout(() => {
-      pendingApprovals.delete(token);
-      resolve(false);
+      settlePendingApproval(token, null);
     }, Math.max(1, env.APPROVAL_TIMEOUT_MINUTES) * 60_000);
-    pendingApprovals.set(token, { resolve, timer });
+    pendingApprovals.set(token, {
+      application: { ...application },
+      resolve,
+      timer,
+    });
   });
+
+  try {
+    await sendApprovalPrompt(token, { ...application });
+  } catch (error) {
+    settlePendingApproval(token, null);
+    throw error;
+  }
+
+  return await resultPromise;
+}
+
+function approvalKeyboard(token: string): InlineKeyboard {
+  return new InlineKeyboard()
+    .text("✅ Aprovar e enviar", `approve:${token}`)
+    .text("✏️ Editar", `edit:${token}`)
+    .row()
+    .text("❌ Rejeitar", `reject:${token}`);
+}
+
+async function sendApprovalPrompt(
+  token: string,
+  application: JobApplicationMessage,
+): Promise<void> {
+  await sendTelegramMessage(
+    formatApplicationForApproval(application),
+    approvalKeyboard(token),
+  );
+}
+
+function settlePendingApproval(
+  token: string,
+  result: JobApplicationMessage | null,
+): void {
+  const pending = pendingApprovals.get(token);
+  if (!pending) return;
+
+  clearTimeout(pending.timer);
+  pendingApprovals.delete(token);
+  removePendingEditToken(token);
+  pending.resolve(result);
+}
+
+function removePendingEditToken(token: string): void {
+  for (const [chatKey, editToken] of pendingEdits) {
+    if (editToken === token) pendingEdits.delete(chatKey);
+  }
 }
 
 function registerHandlers(telegram: Bot): void {
+  telegram.use(async (ctx, next) => {
+    if (ctx.chat?.id !== undefined) {
+      try {
+        recordTelegramChat(ctx.chat.id, ctx.chat.type);
+      } catch (error) {
+        console.warn(
+          `Failed to record Telegram chat id: ${formatError(error)}`,
+        );
+      }
+    }
+    await next();
+  });
+
+  telegram.on("message:text", async (ctx, next) => {
+    const chatKey = ctxChatKey(ctx);
+    if (chatKey === null) {
+      await next();
+      return;
+    }
+
+    const token = pendingEdits.get(chatKey);
+    if (!token) {
+      await next();
+      return;
+    }
+
+    const rawText = ctx.message.text;
+    const pending = pendingApprovals.get(token);
+    if (!pending) {
+      pendingEdits.delete(chatKey);
+      await ctx.reply("Aprovação expirada ou já respondida.");
+      return;
+    }
+
+    if (!rawText.trim()) {
+      await ctx.reply("O texto do e-mail não pode ficar vazio.");
+      return;
+    }
+
+    pending.application = { ...pending.application, coverLetter: rawText };
+    pendingEdits.delete(chatKey);
+    await sendApprovalPrompt(token, pending.application);
+  });
+
   telegram.command("start", async (ctx) => {
     await replyLong(
       ctx,
@@ -144,6 +298,7 @@ function registerHandlers(telegram: Bot): void {
       ctx,
       [
         "Comandos:",
+        "/id - mostrar o chat_id deste chat",
         "/profile - perfil extraído do CV",
         "/refresh - reler data/cv.md e reextrair perfil",
         "/search <termos> - buscar vagas compatíveis",
@@ -153,11 +308,19 @@ function registerHandlers(telegram: Bot): void {
         "/stats - contagens locais",
         "/prune - apagar vagas vistas há mais de 1 mês",
         "",
+        "Aprovações de e-mail permitem aprovar, editar o corpo ou rejeitar.",
+        "",
         "Exemplos:",
         "- vagas senior remotas de TypeScript para Brasil",
         "- senior TypeScript remote jobs in Europe",
         "- procure vagas de backend com email público",
       ].join("\n"),
+    );
+  });
+
+  telegram.command("id", async (ctx) => {
+    await ctx.reply(
+      `chat_id: ${ctx.chat.id}\nchat_type: ${ctx.chat.type}`,
     );
   });
 
@@ -233,7 +396,7 @@ function registerHandlers(telegram: Bot): void {
     await handleNaturalLanguage(ctx, text);
   });
 
-  telegram.callbackQuery(/^(approve|reject):(.+)$/, async (ctx) => {
+  telegram.callbackQuery(/^(approve|reject|edit):(.+)$/, async (ctx) => {
     const action = ctx.match[1];
     const token = ctx.match[2];
     const pending = pendingApprovals.get(token);
@@ -241,10 +404,34 @@ function registerHandlers(telegram: Bot): void {
       pending ? "Recebido." : "Aprovação expirada ou já respondida.",
     );
     if (!pending) return;
-    clearTimeout(pending.timer);
-    pendingApprovals.delete(token);
-    pending.resolve(action === "approve");
+
     await ctx.editMessageReplyMarkup().catch(() => undefined);
+
+    if (action === "edit") {
+      const chatKey = ctxChatKey(ctx);
+      if (chatKey === null) return;
+      pendingEdits.set(chatKey, token);
+      const keyboard = new InlineKeyboard().text(
+        "❌ Rejeitar",
+        `reject:${token}`,
+      );
+      await ctx.reply(
+        [
+          "✏️ Envie agora o novo texto completo do e-mail.",
+          "Sua próxima mensagem substituirá somente o corpo atual.",
+          "Depois você verá o preview e precisará confirmar com “Aprovar e enviar”.",
+        ].join("\n"),
+        { reply_markup: keyboard },
+      );
+      return;
+    }
+
+    if (action === "approve") {
+      settlePendingApproval(token, { ...pending.application });
+      return;
+    }
+
+    settlePendingApproval(token, null);
   });
 }
 
@@ -447,6 +634,10 @@ function formatScoredJobs(jobs: ScoredJob[]): string {
   }).join("\n\n");
 }
 
+function ctxChatKey(ctx: Context): string | null {
+  return ctx.chat?.id === undefined ? null : String(ctx.chat.id);
+}
+
 function formatDailyResult(result: DailyRoutineResult): string {
   return [
     "Rotina diária concluída",
@@ -462,7 +653,7 @@ function formatDailyResult(result: DailyRoutineResult): string {
   ].join("\n");
 }
 
-function formatApplicationForApproval(
+export function formatApplicationForApproval(
   application: JobApplicationMessage,
 ): string {
   return [
@@ -475,9 +666,11 @@ function formatApplicationForApproval(
     `Link: ${application.job.applyUrl || application.job.url}`,
     `Match: ${application.matchScore ?? "n/a"}`,
     "",
-    truncate(application.coverLetter, 2_500),
+    application.coverLetter,
     "",
     "Anexo: data/cv.pdf",
+    "",
+    "✏️ Editar substitui somente o corpo; nada é enviado antes da confirmação.",
   ].join("\n");
 }
 
@@ -505,7 +698,11 @@ function splitTelegramMessage(text: string, maxLength = 3_800): string[] {
 }
 
 function telegramChatId(): number | string | null {
-  const raw = env.ALLOWED_CHAT_ID.trim();
+  return rawTelegramChatId(env.ALLOWED_CHAT_ID);
+}
+
+function rawTelegramChatId(rawValue: string): number | string | null {
+  const raw = rawValue.trim();
   if (!raw) return null;
   const numeric = Number(raw);
   return Number.isInteger(numeric) ? numeric : raw;
