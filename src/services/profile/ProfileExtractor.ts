@@ -63,6 +63,7 @@ export type ProfileUpdateHandler = (
 export class ProfileExtractor {
   #profile: CandidateProfile = { ...emptyCandidateProfile };
   #cvMarkdown = "";
+  #suppressWatcherReloadUntil = 0;
 
   constructor(
     private readonly llm: LLMProvider | null,
@@ -78,6 +79,14 @@ export class ProfileExtractor {
     return this.#cvMarkdown;
   }
 
+  suppressWatcherReloads(durationMs = 5000): void {
+    this.#suppressWatcherReloadUntil = Date.now() + durationMs;
+  }
+
+  isWatcherReloadSuppressed(): boolean {
+    return Date.now() < this.#suppressWatcherReloadUntil;
+  }
+
   async readCvMarkdown(): Promise<string> {
     try {
       return await Deno.readTextFile(this.cvPath);
@@ -87,7 +96,7 @@ export class ProfileExtractor {
     }
   }
 
-  async reload(): Promise<CandidateProfile> {
+  async reload(options?: { force?: boolean }): Promise<CandidateProfile> {
     const cvMarkdown = await this.readCvMarkdown();
     this.#cvMarkdown = cvMarkdown;
 
@@ -98,15 +107,17 @@ export class ProfileExtractor {
     }
 
     const cvHash = await sha256(cvMarkdown);
-    const cached = getProfileCache();
-    if (cached?.cv_hash === cvHash) {
-      try {
-        this.#profile = sanitizeCandidateProfile(
-          JSON.parse(cached.profile_json),
-        );
-        return this.#profile;
-      } catch {
-        // Re-extract corrupt cache.
+    if (!options?.force) {
+      const cached = getProfileCache();
+      if (cached?.cv_hash === cvHash) {
+        try {
+          this.#profile = sanitizeCandidateProfile(
+            JSON.parse(cached.profile_json),
+          );
+          return this.#profile;
+        } catch {
+          // Re-extract corrupt cache.
+        }
       }
     }
 
@@ -336,6 +347,10 @@ export function startCvWatcher(
         if (!touchesCv) continue;
         if (timer !== undefined) clearTimeout(timer);
         timer = setTimeout(() => {
+          if (extractor.isWatcherReloadSuppressed()) {
+            console.info("[cv-watcher] reload suprimido após /refresh");
+            return;
+          }
           extractor.reload().then(async (profile) => {
             await onUpdate?.(profile, extractor.cvMarkdown);
           }).catch((error) => {

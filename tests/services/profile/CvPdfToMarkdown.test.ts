@@ -1,7 +1,8 @@
-import { assert, assertEquals } from "jsr:@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert";
 import {
   ensureCvMarkdownFromPdfOnStartup,
   normalizeExtractedPdfText,
+  rebuildCvMarkdownFromPdf,
 } from "../../../src/services/profile/CvPdfToMarkdown.ts";
 
 Deno.test("creates Markdown from PDF when CV Markdown is missing", async () => {
@@ -177,4 +178,156 @@ Deno.test("normalizes PDF line endings and drops empty output", () => {
   );
   assertEquals(normalizeExtractedPdfText(" \n\r\n "), "");
   assert(!normalizeExtractedPdfText(""));
+});
+
+// Objective: `/refresh` must overwrite an existing non-empty cv.md from cv.pdf.
+Deno.test("rebuild overwrites non-empty Markdown and invokes the extractor", async () => {
+  // Arrange
+  const dir = await Deno.makeTempDir();
+  try {
+    const pdfPath = `${dir}/cv.pdf`;
+    const mdPath = `${dir}/cv.md`;
+    const extracted = "  novo texto\r\n ";
+    await Deno.writeFile(pdfPath, new Uint8Array([0x25, 0x50, 0x44, 0x46]));
+    await Deno.writeTextFile(mdPath, "conteúdo antigo\n");
+    let extractorCalls = 0;
+    let receivedPdfPath = "";
+
+    // Act
+    const result = await rebuildCvMarkdownFromPdf({
+      pdfPath,
+      mdPath,
+      extractPdfToMarkdown: async (path) => {
+        extractorCalls++;
+        receivedPdfPath = path;
+        return extracted;
+      },
+    });
+
+    // Assert
+    assertEquals(result.status, "converted");
+    assertEquals(result.outputPath, mdPath);
+    assertEquals(receivedPdfPath, pdfPath);
+    assertEquals(extractorCalls, 1);
+    assertEquals(await Deno.readTextFile(mdPath), "novo texto\n");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+// Objective: a missing PDF during `/refresh` keeps the previously reviewed cv.md.
+Deno.test("rebuild reports pdf_missing and keeps existing Markdown", async () => {
+  // Arrange
+  const dir = await Deno.makeTempDir();
+  try {
+    const pdfPath = `${dir}/missing.pdf`;
+    const mdPath = `${dir}/cv.md`;
+    const original = "conteúdo antigo\n";
+    await Deno.writeTextFile(mdPath, original);
+    let extractorCalled = false;
+
+    // Act
+    const result = await rebuildCvMarkdownFromPdf({
+      pdfPath,
+      mdPath,
+      extractPdfToMarkdown: async () => {
+        extractorCalled = true;
+        return "novo texto";
+      },
+    });
+
+    // Assert
+    assertEquals(result.status, "pdf_missing");
+    assertEquals(result.outputPath, mdPath);
+    assertEquals(extractorCalled, false);
+    assertEquals(await Deno.readTextFile(mdPath), original);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+// Objective: whitespace-only extraction (e.g. a scanned PDF) must not destroy cv.md.
+Deno.test("rebuild reports no_text and leaves existing Markdown unchanged", async () => {
+  // Arrange
+  const dir = await Deno.makeTempDir();
+  try {
+    const pdfPath = `${dir}/scan.pdf`;
+    const mdPath = `${dir}/cv.md`;
+    const original = "conteúdo antigo\n";
+    await Deno.writeFile(pdfPath, new Uint8Array([0x25, 0x50, 0x44, 0x46]));
+    await Deno.writeTextFile(mdPath, original);
+
+    // Act
+    const result = await rebuildCvMarkdownFromPdf({
+      pdfPath,
+      mdPath,
+      extractPdfToMarkdown: async () => "  \r\n ",
+    });
+
+    // Assert
+    assertEquals(result.status, "no_text");
+    assertEquals(await Deno.readTextFile(mdPath), original);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+// Objective: extraction failures are surfaced to the user without data loss.
+Deno.test("rebuild reports failed with the error and keeps existing Markdown", async () => {
+  // Arrange
+  const dir = await Deno.makeTempDir();
+  try {
+    const pdfPath = `${dir}/invalid.pdf`;
+    const mdPath = `${dir}/cv.md`;
+    const original = "conteúdo antigo\n";
+    await Deno.writeFile(pdfPath, new Uint8Array([0x25, 0x50, 0x44, 0x46]));
+    await Deno.writeTextFile(mdPath, original);
+
+    // Act
+    const result = await rebuildCvMarkdownFromPdf({
+      pdfPath,
+      mdPath,
+      extractPdfToMarkdown: async () => {
+        throw new Error("PDF corrompido");
+      },
+    });
+
+    // Assert
+    assertEquals(result.status, "failed");
+    assertStringIncludes(result.error ?? "", "PDF corrompido");
+    assertEquals(await Deno.readTextFile(mdPath), original);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+// Objective: a non-file PDF path is rejected just like a missing one.
+Deno.test("rebuild reports pdf_not_file and keeps existing Markdown", async () => {
+  // Arrange
+  const dir = await Deno.makeTempDir();
+  try {
+    const pdfPath = `${dir}/pdf-directory`;
+    const mdPath = `${dir}/cv.md`;
+    const original = "conteúdo antigo\n";
+    await Deno.mkdir(pdfPath);
+    await Deno.writeTextFile(mdPath, original);
+    let extractorCalled = false;
+
+    // Act
+    const result = await rebuildCvMarkdownFromPdf({
+      pdfPath,
+      mdPath,
+      extractPdfToMarkdown: async () => {
+        extractorCalled = true;
+        return "novo texto";
+      },
+    });
+
+    // Assert
+    assertEquals(result.status, "pdf_not_file");
+    assertEquals(extractorCalled, false);
+    assertEquals(await Deno.readTextFile(mdPath), original);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });

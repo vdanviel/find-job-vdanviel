@@ -14,6 +14,8 @@ export interface CvPdfToMarkdownOptions {
   pdfPath: string;
   mdPath: string;
   extractPdfToMarkdown?: PdfToMarkdownExtractor;
+  /** Overwrite an existing non-empty Markdown file. Default: false. */
+  force?: boolean;
 }
 
 export interface CvPdfToMarkdownResult {
@@ -25,16 +27,30 @@ export interface CvPdfToMarkdownResult {
 export async function ensureCvMarkdownFromPdfOnStartup(
   options: CvPdfToMarkdownOptions,
 ): Promise<CvPdfToMarkdownResult> {
-  const { pdfPath, mdPath } = options;
+  return await convertCvPdfToMarkdown({ ...options, force: false });
+}
+
+export async function rebuildCvMarkdownFromPdf(
+  options: Omit<CvPdfToMarkdownOptions, "force">,
+): Promise<CvPdfToMarkdownResult> {
+  return await convertCvPdfToMarkdown({ ...options, force: true });
+}
+
+async function convertCvPdfToMarkdown(
+  options: CvPdfToMarkdownOptions,
+): Promise<CvPdfToMarkdownResult> {
+  const { pdfPath, mdPath, force = false } = options;
   const outputPath = mdPath;
 
-  try {
-    const existingMarkdown = await readTextIfExists(mdPath);
-    if (existingMarkdown.trim()) {
-      return { status: "md_not_empty", outputPath };
+  if (!force) {
+    try {
+      const existingMarkdown = await readTextIfExists(mdPath);
+      if (existingMarkdown.trim()) {
+        return { status: "md_not_empty", outputPath };
+      }
+    } catch (error) {
+      return failed(outputPath, error);
     }
-  } catch (error) {
-    return failed(outputPath, error);
   }
 
   let pdfInfo: Deno.FileInfo;
@@ -61,10 +77,12 @@ export async function ensureCvMarkdownFromPdfOnStartup(
   if (!markdown) return { status: "no_text", outputPath };
 
   try {
-    // Re-check immediately before writing so a file created while extraction
-    // was running is not overwritten. Only missing or blank Markdown is filled.
-    const latestMarkdown = await readTextIfExists(mdPath);
-    if (latestMarkdown.trim()) return { status: "md_not_empty", outputPath };
+    // Startup only: a file created while extraction was running must not be
+    // overwritten. A forced rebuild intentionally skips this guard.
+    if (!force) {
+      const latestMarkdown = await readTextIfExists(mdPath);
+      if (latestMarkdown.trim()) return { status: "md_not_empty", outputPath };
+    }
 
     await Deno.mkdir(parentDir(mdPath), { recursive: true });
     await Deno.writeTextFile(mdPath, markdown);

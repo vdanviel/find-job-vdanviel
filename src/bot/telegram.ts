@@ -9,6 +9,7 @@ import {
 } from "../db/database.ts";
 import type { ScoredJob } from "../jobs/dailyRoutine.ts";
 import type { DailyRoutineResult } from "../jobs/dailyRoutine.ts";
+import type { CvPdfToMarkdownResult } from "../services/profile/CvPdfToMarkdown.ts";
 import type { CandidateProfile } from "../services/profile/ProfileExtractor.ts";
 import type { ProfileExtractor } from "../services/profile/ProfileExtractor.ts";
 import type { LLMProvider } from "../services/llm/LLMProvider.ts";
@@ -21,6 +22,7 @@ export interface TelegramServices {
   runDaily: () => Promise<DailyRoutineResult>;
   runSearch: (query: string, limit?: number) => Promise<ScoredJob[]>;
   getProfile?: () => Promise<CandidateProfile>;
+  rebuildCvFromPdf?: () => Promise<CvPdfToMarkdownResult>;
 }
 
 interface PendingApproval {
@@ -305,7 +307,7 @@ function registerHandlers(telegram: Bot): void {
         "Comandos:",
         "/id - mostrar o chat_id deste chat",
         "/profile - perfil extraído do CV",
-        "/refresh - reler data/cv.md e reextrair perfil",
+        "/refresh - reler cv.pdf, recriar cv.md e reextrair perfil",
         "/search <termos> - buscar vagas compatíveis",
         "/jobs <termos> - alias de /search",
         "/daily - executar rotina diária agora",
@@ -335,13 +337,26 @@ function registerHandlers(telegram: Bot): void {
   });
 
   telegram.command("refresh", async (ctx) => {
-    const profile = await services?.profileExtractor.reload();
-    await replyLong(
-      ctx,
-      profile
-        ? `Perfil atualizado.\n\n${formatProfile(profile)}`
-        : "ProfileExtractor não disponível.",
-    );
+    try {
+      const rebuildCvFromPdf = services?.rebuildCvFromPdf;
+      const result = rebuildCvFromPdf ? await rebuildCvFromPdf() : null;
+      const force = shouldForceProfileReload(result);
+      const profile = services?.profileExtractor
+        ? await services.profileExtractor.reload(
+          force ? { force: true } : undefined,
+        )
+        : null;
+      await replyLong(ctx, buildRefreshReply(result, profile));
+    } catch (error) {
+      console.warn(
+        "[telegram refresh] Falha ao recriar CV ou reextrair perfil:",
+        formatError(error),
+      );
+      await replyLong(
+        ctx,
+        "❌ Não foi possível atualizar o CV e o perfil. Tente novamente mais tarde.",
+      );
+    }
   });
 
   telegram.command("status", async (ctx) => {
@@ -611,6 +626,47 @@ function formatProfile(profile: CandidateProfile): string {
     "",
     profile.professionalSummary || "Resumo profissional não informado.",
   ].join("\n");
+}
+
+export function shouldForceProfileReload(
+  result: CvPdfToMarkdownResult | null,
+): boolean {
+  return result?.status === "converted";
+}
+
+export function buildRefreshReply(
+  result: CvPdfToMarkdownResult | null,
+  profile: CandidateProfile | null,
+): string {
+  if (!profile) {
+    return "❌ ProfileExtractor não disponível. Não foi possível reextrair o perfil.";
+  }
+
+  const currentProfile = formatProfile(profile);
+  if (!result) {
+    return `Reextraindo perfil a partir de cv.md...\n\n${currentProfile}`;
+  }
+
+  switch (result.status) {
+    case "converted":
+      return `✅ CV recriado a partir de cv.pdf.\n\n${currentProfile}`;
+    case "pdf_missing":
+    case "pdf_not_file":
+      return `⚠️ PDF (cv.pdf) não encontrado. O cv.md foi mantido como estava.\n\n${currentProfile}`;
+    case "no_text":
+      return `⚠️ Nenhum texto pôde ser extraído do PDF. O cv.md foi mantido como estava.\n\n${currentProfile}`;
+    case "failed":
+      return `❌ Falha ao recriar o CV a partir do PDF: ${
+        result.error ?? "erro desconhecido"
+      }\n\nO cv.md anterior foi mantido.\n\n${currentProfile}`;
+    case "md_not_empty":
+      // Unreachable on a forced rebuild; kept for exhaustive status handling.
+      return `ℹ️ O cv.md já possuía conteúdo e foi mantido.\n\n${currentProfile}`;
+    default: {
+      const _exhaustive: never = result.status;
+      return String(_exhaustive);
+    }
+  }
 }
 
 function formatScoredJobs(jobs: ScoredJob[]): string {

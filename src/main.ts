@@ -6,7 +6,10 @@ import {
 } from "./db/database.ts";
 import { LLMFactory } from "./services/llm/LLMFactory.ts";
 import type { LLMProvider } from "./services/llm/LLMProvider.ts";
-import { ensureCvMarkdownFromPdfOnStartup } from "./services/profile/CvPdfToMarkdown.ts";
+import {
+  ensureCvMarkdownFromPdfOnStartup,
+  rebuildCvMarkdownFromPdf,
+} from "./services/profile/CvPdfToMarkdown.ts";
 import {
   ProfileExtractor,
   startCvWatcher,
@@ -145,6 +148,13 @@ export async function main(): Promise<void> {
       );
     },
     getProfile: () => profileExtractor.getProfile(),
+    rebuildCvFromPdf: async () => {
+      profileExtractor.suppressWatcherReloads(5000);
+      return await rebuildCvMarkdownFromPdf({
+        pdfPath: env.CV_PDF_PATH,
+        mdPath: env.CV_MD_PATH,
+      });
+    },
   });
 
   if (llmConfigurationError) {
