@@ -165,10 +165,12 @@ export async function runDailyRoutine(
   result.alreadySeen = scrapedJobs.length - unseenJobs.length;
   result.newJobs = unseenJobs.length;
   const jobsToEvaluate = unseenJobs.slice(0, maxJobs);
+  console.info(
+    `[daily] scraped=${result.scraped} new=${result.newJobs} alreadySeen=${result.alreadySeen} evaluating=${jobsToEvaluate.length} minMatchScore=${minMatchScore} approvalRequired=${env.REQUIRE_TELEGRAM_APPROVAL}`,
+  );
 
-  for (const job of jobsToEvaluate) {
+  for (const [index, job] of jobsToEvaluate.entries()) {
     try {
-      await enrichContactEmails(job);
       const evaluation = await evaluateJobAdherence(
         options.llm,
         profile,
@@ -181,6 +183,11 @@ export async function runDailyRoutine(
 
       if (matchScore < minMatchScore || !evaluation.shouldApply) {
         result.skippedLowMatch++;
+        console.info(
+          `[daily] ${
+            index + 1
+          }/${jobsToEvaluate.length} skipped_low_match score=${matchScore} shouldApply=${evaluation.shouldApply} job="${job.title}"`,
+        );
         recordSeenJob({
           id: job.id,
           source: job.source,
@@ -199,9 +206,19 @@ export async function runDailyRoutine(
       result.matched++;
       result.matchingJobs.push(scored);
 
+      // Only now (matched) is it worth fetching the job page looking for a
+      // public contact email. Enriching before evaluation wasted up to ~20s
+      // per low-match job and delayed the first queued application (and
+      // therefore the first Telegram approval prompt) by many minutes.
+      await enrichContactEmails(job);
       const contactEmail = chooseContactEmail(job);
       if (!contactEmail) {
         result.skippedNoContact++;
+        console.info(
+          `[daily] ${
+            index + 1
+          }/${jobsToEvaluate.length} matched_no_contact score=${matchScore} job="${job.title}" source=${job.source}`,
+        );
         recordSeenJob({
           id: job.id,
           source: job.source,
@@ -269,6 +286,11 @@ export async function runDailyRoutine(
       }
       await options.sqs.sendApplication(application);
       result.queued++;
+      console.info(
+        `[daily] ${
+          index + 1
+        }/${jobsToEvaluate.length} queued score=${matchScore} job="${job.title}" -> ${contactEmail} approvalRequired=${env.REQUIRE_TELEGRAM_APPROVAL}`,
+      );
       result.applications.push(application);
       recordSeenJob({
         id: job.id,
@@ -301,6 +323,7 @@ export async function runDailyRoutine(
   }
 
   result.finishedAt = new Date().toISOString();
+  console.info(`[daily] ${formatDailySummary(result).replace(/\n/g, " | ")}`);
   await notify(formatDailySummary(result)).catch((error) =>
     console.warn(`Telegram summary failed: ${formatError(error)}`)
   );

@@ -1,12 +1,18 @@
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert";
+import { closeDatabase, initDatabase } from "../../src/db/database.ts";
 import {
   evaluateJobAdherence,
   generateCoverLetter,
   inferJobLanguage,
   languageName,
+  runDailyRoutine,
   sanitizeEvaluation,
   searchCompatibleJobs,
 } from "../../src/jobs/dailyRoutine.ts";
+import type {
+  JobApplicationMessage,
+  SQSService,
+} from "../../src/services/queue/SQSService.ts";
 import type {
   ChatMessage,
   LLMProvider,
@@ -17,6 +23,7 @@ import type { JobPosting, Scraper } from "../../src/scrapers/types.ts";
 import {
   type CandidateProfile,
   emptyCandidateProfile,
+  type ProfileExtractor,
 } from "../../src/services/profile/ProfileExtractor.ts";
 
 const fallback = {
@@ -311,4 +318,131 @@ Deno.test("evaluateJobAdherence caps output tokens and brief reasons", async () 
   assertEquals(capturedOptions, { temperature: 0, maxTokens: 4_000 });
   assertStringIncludes(prompts[0] ?? "", "at most 5");
   assertStringIncludes(prompts[0] ?? "", "output token limit");
+});
+
+function fakeLlm(matchScore: number, shouldApply: boolean): LLMProvider {
+  return {
+    chatCompletion: () => Promise.resolve("letter body"),
+    generateStructuredJSON: <T>() =>
+      Promise.resolve({
+        matchScore,
+        shouldApply,
+        matchReasons: ["Matches"],
+        concerns: [],
+        missingRequirements: [],
+        seniorityMatch: true,
+        locationMatch: true,
+        jobLanguage: "en",
+        coverLetterLanguage: "English",
+      } as T),
+  };
+}
+
+function fakeProfileExtractor(): ProfileExtractor {
+  return {
+    reload: () => Promise.resolve(testProfile),
+    cvMarkdown: "cv markdown",
+    getSearchKeywords: () => ["backend"],
+    readCvMarkdown: () => Promise.resolve("cv markdown"),
+  } as unknown as ProfileExtractor;
+}
+
+function fakeSqs(sent: JobApplicationMessage[]): SQSService {
+  return {
+    sendApplication: (application: JobApplicationMessage) => {
+      sent.push(application);
+      return Promise.resolve("sqs-message-id");
+    },
+  } as unknown as SQSService;
+}
+
+// Objective: a matched job with a public contact is queued to SQS once
+// (the consumer then requests Telegram approval when enabled).
+Deno.test("runDailyRoutine queues matched job with contact to SQS", async () => {
+  // Arrange
+  closeDatabase();
+  await initDatabase(":memory:");
+  const previousMin = Deno.env.get("MIN_MATCH_SCORE");
+  const previousMax = Deno.env.get("MAX_JOBS_PER_RUN");
+  Deno.env.set("MIN_MATCH_SCORE", "70");
+  Deno.env.set("MAX_JOBS_PER_RUN", "50");
+  const sent: JobApplicationMessage[] = [];
+  const notifications: string[] = [];
+
+  try {
+    // Act
+    const result = await runDailyRoutine({
+      profileExtractor: fakeProfileExtractor(),
+      llm: fakeLlm(90, true),
+      // hr@example.com would be filtered: example.com is a blocked domain
+      // in contactExtractor by design.
+      scraperManager: fakeScraperManager([{
+        ...fakeJob(1),
+        contactEmails: ["hr@kitchenco.com"],
+        contactEmail: "hr@kitchenco.com",
+      }]),
+      sqs: fakeSqs(sent),
+      notify: (text) => {
+        notifications.push(text);
+        return Promise.resolve();
+      },
+    });
+
+    // Assert
+    assertEquals(result.matched, 1);
+    assertEquals(result.queued, 1);
+    assertEquals(sent.length, 1);
+    assertEquals(sent[0]?.contactEmail, "hr@kitchenco.com");
+    assert(
+      notifications.some((text) => text.includes("Enviadas para SQS: 1")),
+    );
+  } finally {
+    if (previousMin === undefined) Deno.env.delete("MIN_MATCH_SCORE");
+    else Deno.env.set("MIN_MATCH_SCORE", previousMin);
+    if (previousMax === undefined) Deno.env.delete("MAX_JOBS_PER_RUN");
+    else Deno.env.set("MAX_JOBS_PER_RUN", previousMax);
+    closeDatabase();
+  }
+});
+
+// Objective: a low-match job is never queued (and must not need contact
+// enrichment/network fetch to be skipped).
+Deno.test("runDailyRoutine does not queue low-match job", async () => {
+  // Arrange
+  closeDatabase();
+  await initDatabase(":memory:");
+  const previousMin = Deno.env.get("MIN_MATCH_SCORE");
+  const previousMax = Deno.env.get("MAX_JOBS_PER_RUN");
+  Deno.env.set("MIN_MATCH_SCORE", "70");
+  Deno.env.set("MAX_JOBS_PER_RUN", "50");
+  const sent: JobApplicationMessage[] = [];
+  const unreachableJob: JobPosting = {
+    ...fakeJob(2),
+    contactEmails: [],
+    contactEmail: undefined,
+    url: "http://127.0.0.1:9/jobs/2",
+  };
+
+  try {
+    // Act
+    const result = await runDailyRoutine({
+      profileExtractor: fakeProfileExtractor(),
+      llm: fakeLlm(10, false),
+      scraperManager: fakeScraperManager([unreachableJob]),
+      sqs: fakeSqs(sent),
+      notify: () => Promise.resolve(),
+    });
+
+    // Assert
+    assertEquals(result.evaluated, 1);
+    assertEquals(result.skippedLowMatch, 1);
+    assertEquals(result.queued, 0);
+    assertEquals(sent.length, 0);
+  } finally {
+    if (previousMin === undefined) Deno.env.delete("MIN_MATCH_SCORE");
+    else Deno.env.set("MIN_MATCH_SCORE", previousMin);
+    if (previousMax === undefined) Deno.env.delete("MAX_JOBS_PER_RUN");
+    else Deno.env.set("MAX_JOBS_PER_RUN", previousMax);
+    closeDatabase();
+  }
 });
