@@ -1,9 +1,12 @@
 import { Bot, type Context, GrammyError, InlineKeyboard } from "npm:grammy";
 import { env } from "../config/env.ts";
 import {
+  deleteAllPersistedJobs,
+  getPersistedJobCounts,
   getSeenJobCount,
   getSentEmailCount,
   listKnownTelegramChatIds,
+  type PersistedJobCounts,
   pruneOldSeenJobs,
   recordTelegramChat,
 } from "../db/database.ts";
@@ -38,6 +41,7 @@ let announcedNoKnownChats = false;
 let services: TelegramServices | null = null;
 const pendingApprovals = new Map<string, PendingApproval>();
 const pendingEdits = new Map<string, string>();
+const pendingDeletions = new Map<string, ReturnType<typeof setTimeout>>();
 const conversationHistory: Array<
   { role: "user" | "assistant"; content: string }
 > = [];
@@ -73,6 +77,8 @@ export async function stopTelegramBot(): Promise<void> {
   for (const token of [...pendingApprovals.keys()]) {
     settlePendingApproval(token, null);
   }
+  for (const timer of pendingDeletions.values()) clearTimeout(timer);
+  pendingDeletions.clear();
   pendingEdits.clear();
   if (bot && botStarted) await bot.stop().catch(() => undefined);
   botStarted = false;
@@ -314,6 +320,7 @@ function registerHandlers(telegram: Bot): void {
         "/status - status, contagens e configuração",
         "/stats - contagens locais",
         "/prune - apagar vagas vistas há mais de 1 mês",
+        "/delete - apagar TODAS as vagas persistidas (pede confirmação)",
         "",
         "Aprovações de e-mail permitem aprovar, editar o corpo ou rejeitar.",
         "",
@@ -397,6 +404,37 @@ function registerHandlers(telegram: Bot): void {
     await ctx.reply(`Vagas vistas há mais de 1 mês removidas: ${removed}`);
   });
 
+  telegram.command("delete", async (ctx) => {
+    const counts = safePersistedCounts();
+    const total = counts.seenJobs + counts.applications + counts.sentEmails;
+    if (total === 0) {
+      await ctx.reply("Não há vagas persistidas para apagar.");
+      return;
+    }
+
+    const token = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
+    const timer = setTimeout(() => {
+      pendingDeletions.delete(token);
+    }, 5 * 60_000);
+    pendingDeletions.set(token, timer);
+
+    const keyboard = new InlineKeyboard()
+      .text("✅ Confirmar exclusão", `delete_yes:${token}`)
+      .text("❌ Cancelar", `delete_no:${token}`);
+    await ctx.reply(
+      [
+        "⚠️ Exclusão permanente de vagas persistidas",
+        `Vagas vistas: ${counts.seenJobs}`,
+        `Candidaturas: ${counts.applications}`,
+        `Emails enviados: ${counts.sentEmails}`,
+        "",
+        "Isso apaga TODO o histórico local de vagas.",
+        "O perfil extraído do CV e os chats do Telegram serão mantidos.",
+      ].join("\n"),
+      { reply_markup: keyboard },
+    );
+  });
+
   telegram.command("search", async (ctx) => {
     const query = typeof ctx.match === "string" ? ctx.match.trim() : "";
     await runSearchAndReply(ctx, query);
@@ -452,6 +490,44 @@ function registerHandlers(telegram: Bot): void {
     }
 
     settlePendingApproval(token, null);
+  });
+
+  telegram.callbackQuery(/^delete_(yes|no):(.+)$/, async (ctx) => {
+    const action = ctx.match[1];
+    const token = ctx.match[2];
+    const timer = pendingDeletions.get(token);
+    await ctx.answerCallbackQuery(
+      timer
+        ? (action === "yes" ? "Excluindo..." : "Cancelado.")
+        : "Solicitação expirada ou já respondida.",
+    );
+    if (!timer) return;
+
+    clearTimeout(timer);
+    pendingDeletions.delete(token);
+    await ctx.editMessageReplyMarkup().catch(() => undefined);
+
+    if (action === "no") {
+      await ctx.reply("Exclusão cancelada. Nenhum dado foi apagado.");
+      return;
+    }
+
+    try {
+      const removed = deleteAllPersistedJobs();
+      await replyLong(
+        ctx,
+        [
+          "✅ Vagas persistidas apagadas:",
+          `Vagas vistas: ${removed.seenJobs}`,
+          `Candidaturas: ${removed.applications}`,
+          `Emails enviados: ${removed.sentEmails}`,
+          "",
+          "Perfil e chats do Telegram foram mantidos.",
+        ].join("\n"),
+      );
+    } catch (error) {
+      await ctx.reply(`Falha ao apagar vagas: ${formatError(error)}`);
+    }
   });
 }
 
@@ -791,6 +867,14 @@ function safeCount(fn: () => number): number {
     return fn();
   } catch {
     return 0;
+  }
+}
+
+function safePersistedCounts(): PersistedJobCounts {
+  try {
+    return getPersistedJobCounts();
+  } catch {
+    return { seenJobs: 0, applications: 0, sentEmails: 0 };
   }
 }
 

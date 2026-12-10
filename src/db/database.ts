@@ -34,6 +34,12 @@ export interface SentEmailInput {
   sentAt?: string;
 }
 
+export interface PersistedJobCounts {
+  seenJobs: number;
+  applications: number;
+  sentEmails: number;
+}
+
 const schema = `
 CREATE TABLE IF NOT EXISTS seen_jobs (
   id TEXT PRIMARY KEY,
@@ -376,6 +382,41 @@ export function getSentEmailCount(): number {
     "SELECT COUNT(*) AS count FROM sent_emails",
   );
   return Number(row?.count ?? 0);
+}
+
+export function getPersistedJobCounts(): PersistedJobCounts {
+  return {
+    seenJobs: Number(
+      get<{ count: number }>("SELECT COUNT(*) AS count FROM seen_jobs")
+        ?.count ??
+        0,
+    ),
+    applications: Number(
+      get<{ count: number }>("SELECT COUNT(*) AS count FROM applications")
+        ?.count ?? 0,
+    ),
+    sentEmails: Number(
+      get<{ count: number }>("SELECT COUNT(*) AS count FROM sent_emails")
+        ?.count ?? 0,
+    ),
+  };
+}
+
+export function deleteAllPersistedJobs(): PersistedJobCounts {
+  const database = getDb();
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const removed: PersistedJobCounts = {
+      seenJobs: run("DELETE FROM seen_jobs").changes,
+      applications: run("DELETE FROM applications").changes,
+      sentEmails: run("DELETE FROM sent_emails").changes,
+    };
+    database.exec("COMMIT");
+    return removed;
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 export type { JobPosting };
