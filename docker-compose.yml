@@ -37,8 +37,11 @@ services:
       DB_PATH: /app/db/find-job-vdanviel.db
       CV_MD_PATH: /app/data/cv.md
       CV_PDF_PATH: /app/data/cv.pdf
+      CV_PDF_PATH_PTBR: /app/data/cv/CV_PTBR.pdf
+      CV_PDF_PATH_EN: /app/data/cv/CV_EN.pdf
     volumes:
-      # Candidate-agnostic inputs: data/cv.md and optional data/cv.pdf.
+      # Candidate-agnostic inputs: data/cv.md, data/cv.pdf (legacy) and
+      # data/cv/CV_PTBR.pdf + data/cv/CV_EN.pdf (per-language attachments).
       - ./data:/app/data
       # SQLite history, profile cache and sent-email idempotency.
       - app_db:/app/db

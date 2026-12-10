@@ -112,7 +112,9 @@ export async function main(): Promise<void> {
 
   await profileExtractor.reload();
   console.info(`CV profile loaded from ${env.CV_MD_PATH}.`);
-  console.info(`CV PDF attachment expected at ${env.CV_PDF_PATH}.`);
+  console.info(
+    `CV PDF attachments expected at ${env.CV_PDF_PATH_PTBR} (pt) and ${env.CV_PDF_PATH_EN} (en); legacy fallback ${env.CV_PDF_PATH}.`,
+  );
 
   const scraperManager = new ScraperManager();
   const sqs = new SQSService();

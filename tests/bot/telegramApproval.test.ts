@@ -2,7 +2,10 @@ import { assert, assertStringIncludes } from "jsr:@std/assert";
 import { formatApplicationForApproval } from "../../src/bot/telegram.ts";
 import type { JobApplicationMessage } from "../../src/services/queue/SQSService.ts";
 
-function application(coverLetter = "Original body"): JobApplicationMessage {
+function application(
+  coverLetter = "Original body",
+  overrides: Partial<JobApplicationMessage> = {},
+): JobApplicationMessage {
   return {
     type: "job_application",
     id: "application-1",
@@ -23,6 +26,7 @@ function application(coverLetter = "Original body"): JobApplicationMessage {
     jobLanguage: "en",
     matchScore: 90,
     createdAt: "2026-12-10T12:00:00.000Z",
+    ...overrides,
   };
 }
 
@@ -34,4 +38,19 @@ Deno.test("approval preview contains the complete letter and editing instruction
   assert(!rendered.includes("…"), "letter preview must not truncate content");
   assertStringIncludes(rendered, "✏️ Editar substitui somente o corpo");
   assertStringIncludes(rendered, "nada é enviado antes da confirmação");
+});
+
+Deno.test("approval preview shows the CV variant for the job language", () => {
+  const portuguese = formatApplicationForApproval(
+    application("Carta em português", {
+      coverLetterLanguage: "Portuguese",
+      jobLanguage: "pt-br",
+      subject: "Candidatura - Software Engineer",
+    }),
+  );
+  assertStringIncludes(portuguese, "CV_PTBR.pdf");
+  assertStringIncludes(portuguese, "enviado como cv.pdf");
+
+  const english = formatApplicationForApproval(application());
+  assertStringIncludes(english, "CV_EN.pdf");
 });

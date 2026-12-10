@@ -217,8 +217,17 @@ export const env = {
   get CV_MD_PATH() {
     return getEnv("CV_MD_PATH", "./data/cv.md");
   },
+  // Legacy single PDF: source for the startup/`/refresh` PDF→Markdown
+  // conversion and last-resort attachment fallback. Application emails
+  // prefer the per-language variants below (selected by job language).
   get CV_PDF_PATH() {
     return getEnv("CV_PDF_PATH", "./data/cv.pdf");
+  },
+  get CV_PDF_PATH_PTBR() {
+    return getEnv("CV_PDF_PATH_PTBR", "./data/cv/CV_PTBR.pdf");
+  },
+  get CV_PDF_PATH_EN() {
+    return getEnv("CV_PDF_PATH_EN", "./data/cv/CV_EN.pdf");
   },
 };
 

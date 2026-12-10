@@ -19,6 +19,10 @@ import type { CvPdfToMarkdownResult } from "../services/profile/CvPdfToMarkdown.
 import type { CandidateProfile } from "../services/profile/ProfileExtractor.ts";
 import type { ProfileExtractor } from "../services/profile/ProfileExtractor.ts";
 import type { LLMProvider } from "../services/llm/LLMProvider.ts";
+import {
+  cvPdfPathForVariant,
+  cvVariantForApplication,
+} from "../services/mailer/SMTPMailer.ts";
 import type { JobApplicationMessage } from "../services/queue/SQSService.ts";
 import { stripHtml, truncate } from "../utils/text.ts";
 
@@ -434,7 +438,13 @@ function registerHandlers(telegram: Bot): void {
       `LLM_PROVIDER: ${readProvider()}`,
       `LLM disponível: ${services?.llm ? "sim" : "não"}`,
       `CV: ${env.CV_MD_PATH}`,
-      `CV PDF: ${
+      `CV PDF (PT): ${
+        await fileExists(env.CV_PDF_PATH_PTBR) ? "ok" : "ausente"
+      } (${env.CV_PDF_PATH_PTBR})`,
+      `CV PDF (EN): ${
+        await fileExists(env.CV_PDF_PATH_EN) ? "ok" : "ausente"
+      } (${env.CV_PDF_PATH_EN})`,
+      `CV PDF legado: ${
         await fileExists(env.CV_PDF_PATH) ? "ok" : "ausente"
       } (${env.CV_PDF_PATH})`,
       `SQS_QUEUE_URL: ${env.SQS_QUEUE_URL ? "configurado" : "ausente"}`,
@@ -1023,7 +1033,9 @@ export function formatApplicationForApproval(
     "",
     application.coverLetter,
     "",
-    "Anexo: data/cv.pdf",
+    `Anexo: ${
+      cvPdfPathForVariant(cvVariantForApplication(application))
+    } (enviado como cv.pdf)`,
     "",
     "✏️ Editar substitui somente o corpo; nada é enviado antes da confirmação.",
   ].join("\n");

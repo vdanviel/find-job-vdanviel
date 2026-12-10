@@ -1,5 +1,11 @@
-import { assertEquals } from "jsr:@std/assert";
-import { getSMTPTransportOptions } from "../../../src/services/mailer/SMTPMailer.ts";
+import { assertEquals, assertRejects } from "jsr:@std/assert";
+import {
+  cvAttachmentCandidates,
+  cvVariantForApplication,
+  getSMTPTransportOptions,
+  MissingCVAttachmentError,
+  resolveCvAttachmentPath,
+} from "../../../src/services/mailer/SMTPMailer.ts";
 
 const keys = [
   "SMTP_HOST",
@@ -9,6 +15,9 @@ const keys = [
   "SMTP_AUTH",
   "SMTP_USER",
   "SMTP_PASS",
+  "CV_PDF_PATH",
+  "CV_PDF_PATH_PTBR",
+  "CV_PDF_PATH_EN",
 ];
 
 function resetSMTPEnv(): void {
@@ -70,6 +79,98 @@ Deno.test("Gmail App Password spaces are stripped only for smtp.gmail.com", () =
   Deno.env.set("SMTP_HOST", "smtp.example.com");
   const generic = getSMTPTransportOptions();
   assertEquals(generic.auth?.pass, "xxxx xxxx xxxx xxxx");
+});
+
+Deno.test("CV variant follows job language: pt -> PTBR, others -> EN", () => {
+  resetSMTPEnv();
+  assertEquals(
+    cvVariantForApplication({
+      jobLanguage: "pt-br",
+      coverLetterLanguage: "Portuguese",
+    }),
+    "ptbr",
+  );
+  assertEquals(
+    cvVariantForApplication({
+      jobLanguage: "pt",
+      coverLetterLanguage: "English",
+    }),
+    "ptbr",
+  );
+  for (const jobLanguage of ["en", "es", "fr", "de", "unknown"]) {
+    assertEquals(
+      cvVariantForApplication({ jobLanguage, coverLetterLanguage: "English" }),
+      "en",
+      jobLanguage,
+    );
+  }
+  // Legacy messages without a job language still resolve via the letter.
+  assertEquals(
+    cvVariantForApplication({
+      jobLanguage: undefined,
+      coverLetterLanguage: "Portuguese",
+    }),
+    "ptbr",
+  );
+});
+
+Deno.test("CV attachment candidates prefer the job-language variant", () => {
+  resetSMTPEnv();
+  Deno.env.set("CV_PDF_PATH_PTBR", "/cv/CV_PTBR.pdf");
+  Deno.env.set("CV_PDF_PATH_EN", "/cv/CV_EN.pdf");
+  Deno.env.set("CV_PDF_PATH", "/cv/legacy.pdf");
+  assertEquals(
+    cvAttachmentCandidates({
+      jobLanguage: "pt",
+      coverLetterLanguage: "Portuguese",
+    }),
+    ["/cv/CV_PTBR.pdf", "/cv/CV_EN.pdf", "/cv/legacy.pdf"],
+  );
+  assertEquals(
+    cvAttachmentCandidates({
+      jobLanguage: "en",
+      coverLetterLanguage: "English",
+    }),
+    ["/cv/CV_EN.pdf", "/cv/CV_PTBR.pdf", "/cv/legacy.pdf"],
+  );
+});
+
+Deno.test("resolveCvAttachmentPath picks preferred variant, else falls back", async () => {
+  resetSMTPEnv();
+  const dir = await Deno.makeTempDir();
+  try {
+    const ptPath = `${dir}/CV_PTBR.pdf`;
+    const enPath = `${dir}/CV_EN.pdf`;
+    const legacyPath = `${dir}/cv.pdf`;
+    Deno.env.set("CV_PDF_PATH_PTBR", ptPath);
+    Deno.env.set("CV_PDF_PATH_EN", enPath);
+    Deno.env.set("CV_PDF_PATH", legacyPath);
+
+    const ptJob = { jobLanguage: "pt-br", coverLetterLanguage: "Portuguese" };
+    const enJob = { jobLanguage: "en", coverLetterLanguage: "English" };
+
+    // Only the EN variant exists: a PT job falls back to the other CV.
+    await Deno.writeTextFile(enPath, "%PDF-fake");
+    assertEquals(await resolveCvAttachmentPath(ptJob), enPath);
+    assertEquals(await resolveCvAttachmentPath(enJob), enPath);
+
+    // Preferred variant present again wins over the fallback.
+    await Deno.writeTextFile(ptPath, "%PDF-fake");
+    assertEquals(await resolveCvAttachmentPath(ptJob), ptPath);
+
+    // Nothing exists: explicit error naming the preferred path.
+    Deno.env.set("CV_PDF_PATH_PTBR", `${dir}/missing-pt.pdf`);
+    Deno.env.set("CV_PDF_PATH_EN", `${dir}/missing-en.pdf`);
+    Deno.env.set("CV_PDF_PATH", `${dir}/missing-legacy.pdf`);
+    const error = await assertRejects(
+      () => resolveCvAttachmentPath(ptJob),
+      MissingCVAttachmentError,
+      "missing-pt.pdf",
+    );
+    assertEquals(error.path, `${dir}/missing-pt.pdf`);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 Deno.test("SMTP pooling remains conservative", () => {

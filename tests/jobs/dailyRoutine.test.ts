@@ -1,10 +1,12 @@
-import { assert, assertEquals } from "jsr:@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert";
 import {
+  generateCoverLetter,
   inferJobLanguage,
   languageName,
   sanitizeEvaluation,
   searchCompatibleJobs,
 } from "../../src/jobs/dailyRoutine.ts";
+import type { LLMProvider } from "../../src/services/llm/LLMProvider.ts";
 import { ScraperManager } from "../../src/scrapers/ScraperManager.ts";
 import type { JobPosting, Scraper } from "../../src/scrapers/types.ts";
 import {
@@ -78,6 +80,67 @@ Deno.test("infers job language and target language", () => {
   );
   assertEquals(languageName("pt-br"), "Portuguese");
   assertEquals(languageName("en"), "English");
+});
+
+Deno.test("non-Portuguese jobs normalize the cover letter to English", () => {
+  const spanish = sanitizeEvaluation(
+    {
+      matchScore: 80,
+      shouldApply: true,
+      jobLanguage: "es",
+      coverLetterLanguage: "Spanish",
+    },
+    fallback,
+    70,
+  );
+  assertEquals(spanish.coverLetterLanguage, "English");
+
+  // The opening's language wins over an inconsistent LLM letter hint.
+  const portuguese = sanitizeEvaluation(
+    {
+      matchScore: 80,
+      shouldApply: true,
+      jobLanguage: "pt-br",
+      coverLetterLanguage: "English",
+    },
+    fallback,
+    70,
+  );
+  assertEquals(portuguese.coverLetterLanguage, "Portuguese");
+});
+
+Deno.test("generateCoverLetter forces pt-BR or English output", async () => {
+  const prompts: string[] = [];
+  const llm: LLMProvider = {
+    chatCompletion: (messages) => {
+      prompts.push(messages[0].content);
+      return Promise.resolve("letter body");
+    },
+    generateStructuredJSON: () => Promise.reject(new Error("unused")),
+  };
+  const job: JobPosting = {
+    id: "job-lang",
+    source: "fake",
+    title: "Developer",
+    description: "Build things",
+    url: "https://example.com/jobs/lang",
+  };
+
+  await generateCoverLetter(llm, emptyCandidateProfile, "cv", job, {
+    ...fallback,
+    jobLanguage: "es",
+    coverLetterLanguage: "Spanish",
+  });
+  assertStringIncludes(prompts[0], "in English");
+  assertEquals(prompts[0].includes("Spanish"), false);
+
+  await generateCoverLetter(llm, emptyCandidateProfile, "cv", job, {
+    ...fallback,
+    jobLanguage: "pt-br",
+    coverLetterLanguage: "English",
+  });
+  assertStringIncludes(prompts[1], "in Portuguese");
+  assertStringIncludes(prompts[1], "Brazilian Portuguese");
 });
 
 Deno.test("evaluation retains concerns and missing requirements", () => {

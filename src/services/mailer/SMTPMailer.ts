@@ -2,7 +2,81 @@ import nodemailer from "npm:nodemailer";
 import { env } from "../../config/env.ts";
 import { countSentEmailsSince, getLastSentEmailAt } from "../../db/database.ts";
 import { randomBetween, safeHeader, sleep } from "../../utils/text.ts";
+import { resolveApplicationLanguage } from "../../utils/language.ts";
 import type { JobApplicationMessage } from "../queue/SQSService.ts";
+
+/** CV PDF variant attached to an application, chosen by job language. */
+export type CvVariant = "ptbr" | "en";
+
+export function cvVariantForApplication(
+  application: Pick<
+    JobApplicationMessage,
+    "jobLanguage" | "coverLetterLanguage"
+  >,
+): CvVariant {
+  return resolveApplicationLanguage(
+      application.jobLanguage,
+      application.coverLetterLanguage,
+    ) === "pt"
+    ? "ptbr"
+    : "en";
+}
+
+export function cvPdfPathForVariant(variant: CvVariant): string {
+  return variant === "ptbr" ? env.CV_PDF_PATH_PTBR : env.CV_PDF_PATH_EN;
+}
+
+/**
+ * Attachment candidates in order: the variant matching the job language,
+ * then the other variant, then the legacy `CV_PDF_PATH` — deduplicated.
+ */
+export function cvAttachmentCandidates(
+  application: Pick<
+    JobApplicationMessage,
+    "jobLanguage" | "coverLetterLanguage"
+  >,
+): string[] {
+  const preferred = cvVariantForApplication(application);
+  const other: CvVariant = preferred === "ptbr" ? "en" : "ptbr";
+  return [
+    ...new Set([
+      cvPdfPathForVariant(preferred),
+      cvPdfPathForVariant(other),
+      env.CV_PDF_PATH || "data/cv.pdf",
+    ]),
+  ];
+}
+
+/**
+ * First existing candidate file. Falls back to the other language's CV
+ * (and finally the legacy path) when the preferred variant is missing;
+ * throws {@link MissingCVAttachmentError} only when no candidate exists.
+ */
+export async function resolveCvAttachmentPath(
+  application: Pick<
+    JobApplicationMessage,
+    "jobLanguage" | "coverLetterLanguage"
+  >,
+): Promise<string> {
+  const candidates = cvAttachmentCandidates(application);
+  for (const [index, candidate] of candidates.entries()) {
+    let stat: Deno.FileInfo;
+    try {
+      stat = await Deno.stat(candidate);
+    } catch (error) {
+      if (error instanceof Deno.errors.NotFound) continue;
+      throw error;
+    }
+    if (!stat.isFile) continue;
+    if (index > 0) {
+      console.warn(
+        `[mailer] Preferred CV attachment not found; using fallback attachment: ${candidate}`,
+      );
+    }
+    return candidate;
+  }
+  throw new MissingCVAttachmentError(candidates[0], candidates);
+}
 
 export class DailyEmailLimitReached extends Error {
   constructor(readonly sentToday: number, readonly maxPerDay: number) {
@@ -12,9 +86,12 @@ export class DailyEmailLimitReached extends Error {
 }
 
 export class MissingCVAttachmentError extends Error {
-  constructor(readonly path: string) {
+  constructor(readonly path: string, readonly attempted: string[] = [path]) {
     super(
-      `Required CV attachment not found or not a file: ${path}. Provide data/cv.pdf.`,
+      `Required CV attachment not found or not a file: ${path}. ` +
+        `Tried (in order): ${attempted.join(", ")}. ` +
+        `Provide data/cv/CV_PTBR.pdf and/or data/cv/CV_EN.pdf ` +
+        `(CV_PDF_PATH_PTBR/CV_PDF_PATH_EN) or the legacy data/cv.pdf.`,
     );
     this.name = "MissingCVAttachmentError";
   }
@@ -58,17 +135,10 @@ export class SMTPMailer {
 
     await this.applyRateLimit();
 
-    const cvPdfPath = env.CV_PDF_PATH || "data/cv.pdf";
-    let attachmentStat: Deno.FileInfo;
-    try {
-      attachmentStat = await Deno.stat(cvPdfPath);
-    } catch (error) {
-      if (error instanceof Deno.errors.NotFound) {
-        throw new MissingCVAttachmentError(cvPdfPath);
-      }
-      throw error;
-    }
-    if (!attachmentStat.isFile) throw new MissingCVAttachmentError(cvPdfPath);
+    // Portuguese jobs get CV_PTBR.pdf, every other job CV_EN.pdf (derived
+    // from the message languages; falls back to the other CV/legacy path).
+    // Recipient-facing filename stays generic: cv.pdf.
+    const cvPdfPath = await resolveCvAttachmentPath(application);
 
     const info = await this.transporter.sendMail({
       from: {

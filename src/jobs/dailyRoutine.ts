@@ -14,6 +14,7 @@ import { ScraperManager } from "../scrapers/ScraperManager.ts";
 import { extractContactEmails } from "../scrapers/contactExtractor.ts";
 import type { JobPosting } from "../scrapers/types.ts";
 import { sha256 } from "../utils/hash.ts";
+import { normalizedCoverLetterLanguage } from "../utils/language.ts";
 import { cleanText, truncate } from "../utils/text.ts";
 import { fetchText } from "../utils/http.ts";
 import { notifyTelegramToAllKnownChats } from "../bot/telegram.ts";
@@ -327,7 +328,7 @@ Use only evidence in the CV and job posting. Do not invent experience.
 - missingRequirements: job requirements not evidenced in the CV.
 - seniorityMatch / locationMatch: booleans.
 - jobLanguage: ISO 639-1 code if determinable (pt, en, es, fr, de, it...), otherwise "unknown".
-- coverLetterLanguage: human-readable target language for the cover letter, e.g. "Portuguese", "English", "Spanish".
+- coverLetterLanguage: language the cover letter must be written in — "Portuguese" only when the opening is in Portuguese, "English" for every other opening.
 Return JSON matching schema.`,
         },
         {
@@ -371,14 +372,24 @@ export async function generateCoverLetter(
   job: JobPosting,
   evaluation: JobEvaluation,
 ): Promise<string> {
-  const language = evaluation.coverLetterLanguage ||
-    languageName(evaluation.jobLanguage) || "English";
+  // Portuguese openings → Portuguese letter; everything else → English.
+  // Normalized here (not just in evaluation) so the written letter always
+  // matches the CV variant the mailer derives from the same languages.
+  const language = normalizedCoverLetterLanguage(
+    evaluation.jobLanguage,
+    evaluation.coverLetterLanguage,
+  );
   const output = await llm.chatCompletion(
     [
       {
         role: "system",
         content: `You write concise, personalized job-application cover letters.
 Output ONLY the letter body in ${language}; no markdown, no subject line, no explanations.
+${
+          language === "Portuguese"
+            ? "Write in Brazilian Portuguese (pt-BR)."
+            : "Write in English."
+        }
 The cover letter must be in the language of the job opening. Use a professional but human tone.
 Tailor it to the job title, company, requirements and opportunities, but NEVER invent facts, employers, dates, credentials, skills, salary, work authorization or experience not supported by the CV.
 Use concrete evidence from the CV. Address the recruitment team/company neutrally. Keep it ready to send.`,
@@ -500,10 +511,17 @@ export function sanitizeEvaluation(
   const jobLanguage =
     cleanText(root.jobLanguage ?? root.language ?? fallback.jobLanguage) ||
     fallback.jobLanguage || "unknown";
-  const coverLetterLanguage = cleanText(
+  const rawCoverLetterLanguage = cleanText(
     root.coverLetterLanguage ?? root.languageName ?? root.cover_language,
   ) ||
     languageName(jobLanguage) || fallback.coverLetterLanguage || "English";
+  // Only Portuguese openings get a Portuguese letter; all others (incl.
+  // es/fr/de/unknown) are normalized to English so letter, subject and
+  // attached CV variant (derived in the mailer) stay aligned.
+  const coverLetterLanguage = normalizedCoverLetterLanguage(
+    jobLanguage,
+    rawCoverLetterLanguage,
+  );
   return {
     matchScore,
     shouldApply: matchScore >= minMatchScore && matchScore > 0 &&
@@ -568,7 +586,10 @@ export function heuristicEvaluation(
     seniorityMatch: true,
     locationMatch: true,
     jobLanguage,
-    coverLetterLanguage: languageName(jobLanguage),
+    coverLetterLanguage: normalizedCoverLetterLanguage(
+      jobLanguage,
+      languageName(jobLanguage),
+    ),
   };
 }
 
@@ -671,9 +692,7 @@ function buildSubject(
       job.company ? ` na ${job.company}` : ""
     }`;
   }
-  if (/spanish/i.test(language)) {
-    return `Candidatura${name} - ${job.title}${company}`;
-  }
+  // Everything else (English-normalized applications) uses the English subject.
   return `Application${name} - ${job.title}${company}`;
 }
 
