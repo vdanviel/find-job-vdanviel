@@ -1,17 +1,32 @@
 import type { ChatMessage, LLMRequestOptions } from "./LLMProvider.ts";
 import { extractJSON, jsonInstruction } from "./json.ts";
 
+export const DEFAULT_STRUCTURED_MAX_TOKENS = 4_000;
+const MAX_STRUCTURED_RETRY_MAX_TOKENS = 8_192;
+
 export async function generateStructuredJSONViaChat<T>(
   messages: ChatMessage[],
   schema: unknown,
-  requestJSON: (messages: ChatMessage[]) => Promise<string>,
+  requestJSON: (
+    messages: ChatMessage[],
+    options: LLMRequestOptions,
+  ) => Promise<string>,
+  options: LLMRequestOptions = {},
 ): Promise<T> {
   const instruction = jsonInstruction(schema);
   const firstAttemptMessages: ChatMessage[] = [...messages, {
     role: "user",
     content: instruction,
   }];
-  const firstOutput = await requestJSON(firstAttemptMessages);
+  // Providers only send a token limit when the caller supplies one, and model
+  // defaults can be far below what a structured payload needs (truncating it
+  // mid-string). Always send an explicit limit; the correction retry gets
+  // double (capped) in case the first attempt hit that limit.
+  const firstOptions: LLMRequestOptions = {
+    ...options,
+    maxTokens: options.maxTokens ?? DEFAULT_STRUCTURED_MAX_TOKENS,
+  };
+  const firstOutput = await requestJSON(firstAttemptMessages, firstOptions);
 
   try {
     return extractJSON(firstOutput) as T;
@@ -29,7 +44,16 @@ export async function generateStructuredJSONViaChat<T>(
           }`,
       },
     ];
-    const secondOutput = await requestJSON(retryMessages);
+    const firstMaxTokens = firstOptions.maxTokens ??
+      DEFAULT_STRUCTURED_MAX_TOKENS;
+    const retryOptions: LLMRequestOptions = {
+      ...firstOptions,
+      maxTokens: Math.max(
+        firstMaxTokens,
+        Math.min(firstMaxTokens * 2, MAX_STRUCTURED_RETRY_MAX_TOKENS),
+      ),
+    };
+    const secondOutput = await requestJSON(retryMessages, retryOptions);
     return extractJSON(secondOutput) as T;
   }
 }

@@ -38,14 +38,15 @@ export class GroqProvider implements LLMProvider {
     return await generateStructuredJSONViaChat<T>(
       messages,
       schema,
-      async (promptedMessages) => {
+      async (promptedMessages, attemptOptions) => {
         return await openAICompatibleChat(
           this.params(),
           promptedMessages,
-          options,
+          attemptOptions,
           true,
         );
       },
+      options,
     );
   }
 

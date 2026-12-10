@@ -11,6 +11,7 @@ interface OllamaChatResponse {
   message?: { content?: string };
   response?: string;
   error?: string;
+  done_reason?: string;
 }
 
 export class OllamaProvider implements LLMProvider {
@@ -43,9 +44,10 @@ export class OllamaProvider implements LLMProvider {
     return await generateStructuredJSONViaChat<T>(
       messages,
       schema,
-      async (promptedMessages) => {
-        return await this.request(promptedMessages, options, true);
+      async (promptedMessages, attemptOptions) => {
+        return await this.request(promptedMessages, attemptOptions, true);
       },
+      options,
     );
   }
 
@@ -85,6 +87,14 @@ export class OllamaProvider implements LLMProvider {
     }
 
     const data = await response.json() as OllamaChatResponse;
+    if (data.done_reason === "length") {
+      console.warn(
+        `[llm:ollama] response truncated (done_reason=length)` +
+          ` model=${String(body.model)} num_predict=${
+            String(options.maxTokens ?? "provider-default")
+          }`,
+      );
+    }
     if (data.error) throw new Error(`Ollama error: ${data.error}`);
     return data.message?.content ?? data.response ?? "";
   }

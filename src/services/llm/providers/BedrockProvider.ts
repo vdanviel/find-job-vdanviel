@@ -48,12 +48,13 @@ export class BedrockProvider implements LLMProvider {
     return await generateStructuredJSONViaChat<T>(
       messages,
       schema,
-      async (promptedMessages) => {
+      async (promptedMessages, attemptOptions) => {
         return await this.converse(promptedMessages, {
           temperature: 0,
-          ...options,
+          ...attemptOptions,
         });
       },
+      options,
     );
   }
 
@@ -102,6 +103,13 @@ export class BedrockProvider implements LLMProvider {
     });
 
     const response = await this.client.send(command);
+    if (response.stopReason === "max_tokens") {
+      console.warn(
+        `[llm:amazon-bedrock] response truncated (stopReason=max_tokens)` +
+          ` model=${options.model ?? this.modelId}` +
+          ` maxTokens=${options.maxTokens ?? 4_000}`,
+      );
+    }
     const content = response.output?.message?.content ?? [];
     return content.map((block) =>
       "text" in block && typeof block.text === "string" ? block.text : ""

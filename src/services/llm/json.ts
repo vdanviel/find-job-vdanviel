@@ -33,9 +33,98 @@ export function extractJSON(value: string): unknown {
     }
   }
 
+  const repaired = parseTruncatedJSON(cleaned);
+  if (repaired !== undefined) return repaired;
+
   throw new Error(
     `Model did not return valid JSON. Preview: ${value.slice(0, 500)}`,
   );
+}
+
+interface JSONScan {
+  stack: string[];
+  inString: boolean;
+  escaped: boolean;
+  commas: number[];
+}
+
+// Repair output cut off by the provider output-token limit: close an
+// unterminated string, drop a trailing comma, close open brackets. If that
+// still does not parse (dangling `"key":`, incomplete escape/number), drop
+// everything after the last comma outside a string and try again, so complete
+// fields survive and callers can sanitize the rest. Returns undefined (never
+// a valid JSON value) when nothing salvageable remains.
+function parseTruncatedJSON(value: string): unknown {
+  const start = value.search(/[{[]/);
+  if (start === -1) return undefined;
+  let candidate = value.slice(start).trimEnd().replace(/```$/, "").trimEnd();
+
+  for (let attempt = 0; attempt < 25; attempt++) {
+    try {
+      const parsed: unknown = JSON.parse(closeTruncatedJSON(candidate));
+      // "{" alone would close to "{}"; an empty container is not a salvage,
+      // let the structured retry with more tokens handle it instead.
+      return isEmptyContainer(parsed) ? undefined : parsed;
+    } catch {
+      const comma = lastCommaOutsideString(candidate);
+      if (comma === -1) return undefined;
+      candidate = candidate.slice(0, comma).trimEnd();
+    }
+  }
+  return undefined;
+}
+
+function isEmptyContainer(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length === 0;
+  return typeof value === "object" && value !== null &&
+    Object.keys(value).length === 0;
+}
+
+function closeTruncatedJSON(text: string): string {
+  const scan = scanJSON(text);
+  let result = text.trimEnd().replace(/```$/, "").trimEnd();
+  if (scan.inString) {
+    // A trailing lone backslash escapes nothing; drop it before closing.
+    if (scan.escaped) result = result.slice(0, -1);
+    result += '"';
+  }
+  result = result.replace(/,\s*$/, "");
+  for (let i = scan.stack.length - 1; i >= 0; i--) {
+    result += scan.stack[i] === "{" ? "}" : "]";
+  }
+  return result;
+}
+
+function lastCommaOutsideString(text: string): number {
+  const { commas } = scanJSON(text);
+  return commas.length ? commas[commas.length - 1] : -1;
+}
+
+function scanJSON(text: string): JSONScan {
+  const scan: JSONScan = {
+    stack: [],
+    inString: false,
+    escaped: false,
+    commas: [],
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (scan.inString) {
+      if (scan.escaped) scan.escaped = false;
+      else if (ch === "\\") scan.escaped = true;
+      else if (ch === '"') scan.inString = false;
+      continue;
+    }
+    if (ch === '"') scan.inString = true;
+    else if (ch === ",") scan.commas.push(i);
+    else if (ch === "{" || ch === "[") scan.stack.push(ch);
+    else if (ch === "}" && scan.stack[scan.stack.length - 1] === "{") {
+      scan.stack.pop();
+    } else if (ch === "]" && scan.stack[scan.stack.length - 1] === "[") {
+      scan.stack.pop();
+    }
+  }
+  return scan;
 }
 
 function findMatchingBracket(

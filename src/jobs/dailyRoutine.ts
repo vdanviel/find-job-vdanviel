@@ -84,9 +84,13 @@ export const jobEvaluationSchema = {
   properties: {
     matchScore: { type: "number", minimum: 0, maximum: 100 },
     shouldApply: { type: "boolean" },
-    matchReasons: { type: "array", items: { type: "string" } },
-    concerns: { type: "array", items: { type: "string" } },
-    missingRequirements: { type: "array", items: { type: "string" } },
+    matchReasons: { type: "array", items: { type: "string" }, maxItems: 5 },
+    concerns: { type: "array", items: { type: "string" }, maxItems: 5 },
+    missingRequirements: {
+      type: "array",
+      items: { type: "string" },
+      maxItems: 5,
+    },
     seniorityMatch: { type: "boolean" },
     locationMatch: { type: "boolean" },
     jobLanguage: { type: "string" },
@@ -323,9 +327,10 @@ export async function evaluateJobAdherence(
 Use only evidence in the CV and job posting. Do not invent experience.
 - matchScore: 0-100 overall adherence considering target role, seniority, stack/skills, languages, location preferences, domain and professional fit.
 - shouldApply: true when matchScore is strong enough and no disqualifying mismatch exists.
-- matchReasons: concise concrete reasons.
-- concerns: risks or caveats.
-- missingRequirements: job requirements not evidenced in the CV.
+- matchReasons: at most 5 concise concrete reasons, one short sentence each.
+- concerns: at most 5 risks or caveats, one short sentence each.
+- missingRequirements: at most 5 job requirements not evidenced in the CV, one short sentence each.
+- Keep every text field brief so the complete JSON fits within the output token limit.
 - seniorityMatch / locationMatch: booleans.
 - jobLanguage: ISO 639-1 code if determinable (pt, en, es, fr, de, it...), otherwise "unknown".
 - coverLetterLanguage: language the cover letter must be written in — "Portuguese" only when the opening is in Portuguese, "English" for every other opening.
@@ -352,7 +357,7 @@ Return JSON matching schema.`,
         },
       ],
       jobEvaluationSchema,
-      { temperature: 0 },
+      { temperature: 0, maxTokens: 4_000 },
     );
     return sanitizeEvaluation(raw, fallback, minMatchScore);
   } catch (error) {

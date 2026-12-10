@@ -10,7 +10,11 @@ export interface OpenAICompatibleChatParams {
 }
 
 interface OpenAIChatResponse {
-  choices?: Array<{ message?: { content?: unknown }; text?: string }>;
+  choices?: Array<{
+    message?: { content?: unknown };
+    text?: string;
+    finish_reason?: string;
+  }>;
   error?: { message?: string } | string;
 }
 
@@ -54,6 +58,14 @@ export async function openAICompatibleChat(
 
   const data = await response.json() as OpenAIChatResponse;
   const first = data.choices?.[0];
+  if (first?.finish_reason === "length") {
+    console.warn(
+      `[llm:${params.providerName}] response truncated (finish_reason=length)` +
+        ` model=${String(body.model)} max_tokens=${
+          String(body.max_tokens ?? "provider-default")
+        }`,
+    );
+  }
   const content = first?.message?.content ?? first?.text ?? "";
   return contentToText(content);
 }

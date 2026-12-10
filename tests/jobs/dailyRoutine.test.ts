@@ -1,12 +1,17 @@
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert";
 import {
+  evaluateJobAdherence,
   generateCoverLetter,
   inferJobLanguage,
   languageName,
   sanitizeEvaluation,
   searchCompatibleJobs,
 } from "../../src/jobs/dailyRoutine.ts";
-import type { LLMProvider } from "../../src/services/llm/LLMProvider.ts";
+import type {
+  ChatMessage,
+  LLMProvider,
+  LLMRequestOptions,
+} from "../../src/services/llm/LLMProvider.ts";
 import { ScraperManager } from "../../src/scrapers/ScraperManager.ts";
 import type { JobPosting, Scraper } from "../../src/scrapers/types.ts";
 import {
@@ -259,4 +264,51 @@ Deno.test("searchCompatibleJobs works with an empty query", async () => {
 
   // Assert
   assertEquals(results.length, 2);
+});
+
+// Objective: evaluation sends an explicit output-token limit and instructs
+// brief, capped reasons so the structured JSON cannot truncate mid-string.
+Deno.test("evaluateJobAdherence caps output tokens and brief reasons", async () => {
+  // Arrange
+  const prompts: string[] = [];
+  let capturedOptions: LLMRequestOptions | undefined;
+  const llm: LLMProvider = {
+    chatCompletion: () => Promise.reject(new Error("unused")),
+    generateStructuredJSON: <T>(
+      messages: ChatMessage[],
+      _schema: unknown,
+      options?: LLMRequestOptions,
+    ): Promise<T> => {
+      prompts.push(messages.map((message) => message.content).join("\n"));
+      capturedOptions = options;
+      return Promise.resolve({
+        matchScore: 5,
+        shouldApply: false,
+        matchReasons: ["Different field"],
+        concerns: [],
+        missingRequirements: [],
+        seniorityMatch: false,
+        locationMatch: true,
+        jobLanguage: "en",
+        coverLetterLanguage: "English",
+        summary: "Mismatch",
+      } as T);
+    },
+  };
+
+  // Act
+  const evaluation = await evaluateJobAdherence(
+    llm,
+    testProfile,
+    "cv markdown",
+    fakeJob(99),
+    70,
+  );
+
+  // Assert
+  assertEquals(evaluation.matchScore, 5);
+  assertEquals(evaluation.shouldApply, false);
+  assertEquals(capturedOptions, { temperature: 0, maxTokens: 4_000 });
+  assertStringIncludes(prompts[0] ?? "", "at most 5");
+  assertStringIncludes(prompts[0] ?? "", "output token limit");
 });
