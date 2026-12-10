@@ -26,7 +26,7 @@ import { SQSService } from "./services/queue/SQSService.ts";
 import { ScraperManager } from "./scrapers/ScraperManager.ts";
 import { startSQSConsumer } from "./workers/sqsConsumer.ts";
 
-let dailyRunning = false;
+let scrapingRunning = false;
 
 export async function main(): Promise<void> {
   await loadDotEnv(".env");
@@ -119,37 +119,53 @@ export async function main(): Promise<void> {
   const scraperManager = new ScraperManager();
   const sqs = new SQSService();
 
-  const runDailySafe = async (query?: string): Promise<DailyRoutineResult> => {
-    if (dailyRunning) throw new Error("Daily routine is already running.");
-    dailyRunning = true;
+  // One scraping run at a time, shared by the cron daily routine and the
+  // Telegram-triggered searches (/daily, /search, /jobs, /positions). The bot
+  // reads `scrapingRunning` via `isScrapingBusy` to answer a standard
+  // "busy" message instead of starting another run.
+  const withScrapingLock = async <T>(
+    alreadyRunningMessage: string,
+    run: () => Promise<T>,
+  ): Promise<T> => {
+    if (scrapingRunning) throw new Error(alreadyRunningMessage);
+    scrapingRunning = true;
     try {
-      return await runDailyRoutine({
-        profileExtractor,
-        llm,
-        scraperManager,
-        sqs,
-        query,
-      });
+      return await run();
     } finally {
-      dailyRunning = false;
+      scrapingRunning = false;
     }
   };
+
+  const runDailySafe = (query?: string): Promise<DailyRoutineResult> =>
+    withScrapingLock(
+      "Daily routine is already running.",
+      () =>
+        runDailyRoutine({
+          profileExtractor,
+          llm,
+          scraperManager,
+          sqs,
+          query,
+        }),
+    );
 
   startTelegramBot({
     profileExtractor,
     llm,
     runDaily: () => runDailySafe(),
-    runSearch: async (query, limit = 10, options) => {
-      const profile = await profileExtractor.getProfile();
-      return await searchCompatibleJobs(
-        profile,
-        llm,
-        query,
-        limit,
-        scraperManager,
-        options,
-      );
-    },
+    runSearch: (query, limit = 10, options) =>
+      withScrapingLock("Scraping is already running.", async () => {
+        const profile = await profileExtractor.getProfile();
+        return await searchCompatibleJobs(
+          profile,
+          llm,
+          query,
+          limit,
+          scraperManager,
+          options,
+        );
+      }),
+    isScrapingBusy: () => scrapingRunning,
     getProfile: () => profileExtractor.getProfile(),
     rebuildCvFromPdf: async () => {
       profileExtractor.suppressWatcherReloads(5000);
@@ -166,12 +182,19 @@ export async function main(): Promise<void> {
   }
 
   const cvWatcher = startCvWatcher(profileExtractor, env.CV_MD_PATH);
+  console.info(
+    `Telegram approval ${
+      env.REQUIRE_TELEGRAM_APPROVAL
+        ? "required"
+        : "DISABLED (emails send automatically)"
+    } (timeout ${env.APPROVAL_TIMEOUT_MINUTES} min, min match score ${env.MIN_MATCH_SCORE}).`,
+  );
   const stopConsumer = await startSQSConsumer(sqs);
 
   // Daily scheduled routine. Deno.cron requires `--unstable-cron` on Deno 2.x
   // versions where it has not been stabilized; deno.json tasks include it.
   Deno.cron("daily-job-search-and-applications", env.DAILY_CRON, async () => {
-    if (dailyRunning) {
+    if (scrapingRunning) {
       console.warn(
         "Skipping scheduled daily routine because a run is already in progress.",
       );

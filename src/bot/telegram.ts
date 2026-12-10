@@ -37,6 +37,7 @@ export interface TelegramServices {
   ) => Promise<ScoredJob[]>;
   getProfile?: () => Promise<CandidateProfile>;
   rebuildCvFromPdf?: () => Promise<CvPdfToMarkdownResult>;
+  isScrapingBusy?: () => boolean;
 }
 
 interface PendingApproval {
@@ -47,6 +48,22 @@ interface PendingApproval {
 
 export const POSITIONS_PAGE_SIZE = 5;
 export const POSITIONS_LIMIT = 50;
+export const SCRAPING_BUSY_MESSAGE =
+  "⏳ Ainda estou processando o pedido anterior (scraping em andamento). Aguarde a conclusão — assim que terminar, volto a responder por aqui.";
+
+/**
+ * Whether an incoming update must be answered with the busy message instead
+ * of being processed. Only text messages are blocked: approval
+ * callbacks are not text, and a text that replaces a pending approval
+ * e-mail (`hasPendingEdit`) must keep working while a run is in progress.
+ */
+export function shouldBlockWhileScraping(input: {
+  busy: boolean;
+  hasPendingEdit: boolean;
+  isTextMessage: boolean;
+}): boolean {
+  return input.busy && input.isTextMessage && !input.hasPendingEdit;
+}
 const POSITIONS_TTL_MS = 30 * 60_000;
 const POSITIONS_DESCRIPTION_LENGTH = 500;
 
@@ -250,7 +267,12 @@ export async function requestTelegramApproval(
     );
     return null;
   }
-  if (!knownTelegramChatRecipients().length) return null;
+  if (!knownTelegramChatRecipients().length) {
+    console.warn(
+      `Telegram approval requested but no known chat for application ${application.id}; send /start to the bot to register a chat.`,
+    );
+    return null;
+  }
 
   const token = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
 
@@ -322,6 +344,21 @@ function registerHandlers(telegram: Bot): void {
           `Failed to record Telegram chat id: ${formatError(error)}`,
         );
       }
+    }
+    // While a scraping run (/daily, /search, /positions, cron) is in
+    // progress, text messages get the standard busy reply and are dropped:
+    // no intent classification and no new run is started. Callback queries
+    // (approvals, pagination) and approval-edit texts are exempt.
+    const chatKey = ctxChatKey(ctx);
+    if (
+      shouldBlockWhileScraping({
+        busy: services?.isScrapingBusy?.() ?? false,
+        hasPendingEdit: chatKey !== null && pendingEdits.has(chatKey),
+        isTextMessage: ctx.message?.text !== undefined,
+      })
+    ) {
+      await ctx.reply(SCRAPING_BUSY_MESSAGE);
+      return;
     }
     await next();
   });
@@ -453,6 +490,11 @@ function registerHandlers(telegram: Bot): void {
       `SMTP: ${env.SMTP_HOST ? "configurado" : "ausente"}`,
       `MAX_EMAILS_PER_DAY: ${env.MAX_EMAILS_PER_DAY}`,
       `Cron: ${env.DAILY_CRON}`,
+      `Aprovação Telegram: ${
+        env.REQUIRE_TELEGRAM_APPROVAL
+          ? "ligada"
+          : "DESLIGADA (envio automático)"
+      } (timeout ${env.APPROVAL_TIMEOUT_MINUTES} min)`,
       `Min match score: ${env.MIN_MATCH_SCORE}`,
       `Vagas vistas: ${safeCount(getSeenJobCount)}`,
       `Emails enviados: ${safeCount(getSentEmailCount)}`,
@@ -627,6 +669,10 @@ function registerHandlers(telegram: Bot): void {
   });
 
   telegram.callbackQuery(/^pos_area:(.+)$/, async (ctx) => {
+    if (services?.isScrapingBusy?.()) {
+      await ctx.answerCallbackQuery(SCRAPING_BUSY_MESSAGE);
+      return;
+    }
     const area = findPositionArea(ctx.match[1]);
     await ctx.answerCallbackQuery(
       area ? `Buscando: ${area.label}` : "Área inválida.",
@@ -676,19 +722,28 @@ async function runSearchAndReply(ctx: Context, query: string): Promise<void> {
   }
   const effectiveQuery = query.trim() || "vagas compatíveis com meu perfil";
   await ctx.reply(`🔎 Buscando vagas: ${truncate(effectiveQuery, 200)}...`);
-  try {
-    const jobs = await services.runSearch(effectiveQuery, 10);
-    if (!jobs.length) {
-      await replyLong(
-        ctx,
-        "Nenhuma vaga compatível encontrada agora. Você pode tentar termos mais específicos, outro idioma ou /daily.",
-      );
-      return;
+  // Background like /daily: awaiting here would block grammy's sequential
+  // update loop, so the busy reply could not reach the user until the
+  // search had already finished.
+  void (async () => {
+    try {
+      const jobs = await services.runSearch(effectiveQuery, 10);
+      if (!jobs.length) {
+        await replyLong(
+          ctx,
+          "Nenhuma vaga compatível encontrada agora. Você pode tentar termos mais específicos, outro idioma ou /daily.",
+        );
+        return;
+      }
+      await replyLong(ctx, formatScoredJobs(jobs));
+    } catch (error) {
+      await replyLong(ctx, `Falha na busca: ${formatError(error)}`);
     }
-    await replyLong(ctx, formatScoredJobs(jobs));
-  } catch (error) {
-    await replyLong(ctx, `Falha na busca: ${formatError(error)}`);
-  }
+  })().catch((error) =>
+    console.warn(
+      `[telegram search] background run failed: ${formatError(error)}`,
+    )
+  );
 }
 
 async function runPositionsAndReply(
@@ -702,27 +757,34 @@ async function runPositionsAndReply(
     return;
   }
   await ctx.reply(`🔎 Buscando vagas: ${truncate(label, 200)}...`);
-  try {
-    const jobs = await services.runSearch(query, POSITIONS_LIMIT, {
-      ignoreMatchFilter,
-      skipContactEnrichment: true,
-      recordSeen: false,
-      maxEvaluations: POSITIONS_LIMIT,
-    });
-    if (!jobs.length) {
-      await ctx.reply(
-        [
-          "Nenhuma vaga encontrada agora para essa busca.",
-          "Escolha uma área abaixo ou rode /positions <termo>, ex: /positions financeiro.",
-        ].join("\n"),
-        { reply_markup: positionsAreaKeyboard() },
-      );
-      return;
+  // Background like /daily (see runSearchAndReply).
+  void (async () => {
+    try {
+      const jobs = await services.runSearch(query, POSITIONS_LIMIT, {
+        ignoreMatchFilter,
+        skipContactEnrichment: true,
+        recordSeen: false,
+        maxEvaluations: POSITIONS_LIMIT,
+      });
+      if (!jobs.length) {
+        await ctx.reply(
+          [
+            "Nenhuma vaga encontrada agora para essa busca.",
+            "Escolha uma área abaixo ou rode /positions <termo>, ex: /positions financeiro.",
+          ].join("\n"),
+          { reply_markup: positionsAreaKeyboard() },
+        );
+        return;
+      }
+      await sendPositionsPage(ctx, storePendingPositions(jobs, label));
+    } catch (error) {
+      await replyLong(ctx, `Falha na busca: ${formatError(error)}`);
     }
-    await sendPositionsPage(ctx, storePendingPositions(jobs, label));
-  } catch (error) {
-    await replyLong(ctx, `Falha na busca: ${formatError(error)}`);
-  }
+  })().catch((error) =>
+    console.warn(
+      `[telegram positions] background run failed: ${formatError(error)}`,
+    )
+  );
 }
 
 function storePendingPositions(jobs: ScoredJob[], label: string): string {
@@ -817,13 +879,27 @@ async function runDailyAndReply(ctx: Context): Promise<void> {
     await ctx.reply("Serviços indisponíveis.");
     return;
   }
-  await ctx.reply("⏳ Rodando rotina diária...");
-  try {
-    const result = await services.runDaily();
-    await replyLong(ctx, formatDailyResult(result));
-  } catch (error) {
-    await replyLong(ctx, `Falha na rotina diária: ${formatError(error)}`);
-  }
+  await ctx.reply(
+    "⏳ Rodando rotina diária em segundo plano... O resumo chega aqui ao final e as aprovações chegam durante a execução.",
+  );
+  // Run in the background: awaiting here would block grammy's sequential
+  // update loop and delay approval callback queries (✅/✏️/❌) until the
+  // whole routine finished evaluating every job.
+  void (async () => {
+    try {
+      const result = await services.runDaily();
+      await replyLong(ctx, formatDailyResult(result));
+    } catch (error) {
+      await replyLong(
+        ctx,
+        `Falha na rotina diária: ${formatError(error)}`,
+      ).catch(() => undefined);
+    }
+  })().catch((error) =>
+    console.warn(
+      `[telegram daily] background run failed: ${formatError(error)}`,
+    )
+  );
 }
 
 async function chat(ctx: Context, text: string): Promise<void> {
