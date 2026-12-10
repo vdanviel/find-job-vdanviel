@@ -1,8 +1,10 @@
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert";
 import {
+  applyCvPattern,
   ensureCvMarkdownFromPdfOnStartup,
   normalizeExtractedPdfText,
   rebuildCvMarkdownFromPdf,
+  resolveCvPatternPath,
 } from "../../../src/services/profile/CvPdfToMarkdown.ts";
 
 Deno.test("creates Markdown from PDF when CV Markdown is missing", async () => {
@@ -327,6 +329,118 @@ Deno.test("rebuild reports pdf_not_file and keeps existing Markdown", async () =
     assertEquals(result.status, "pdf_not_file");
     assertEquals(extractorCalled, false);
     assertEquals(await Deno.readTextFile(mdPath), original);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+// Objective: the CV pattern structures the Markdown built from the PDF text.
+Deno.test("applyCvPattern renders pattern sections with extracted section content", () => {
+  const pattern = "## Name\n\n[Full Name]\n";
+  const extracted = "## Name\n\nVictor Daniel\n";
+  const expected = "## Name\n\nVictor Daniel\n";
+  assertEquals(applyCvPattern(pattern, extracted), expected);
+});
+
+Deno.test("applyCvPattern keeps pattern structural lines for matched sections", () => {
+  const pattern = "## Target Positions\n\n> Note one\n\n- [Role]\n";
+  const extracted = "## Target Positions\n\n- Backend\n- Full-stack\n";
+  const expected =
+    "## Target Positions\n\n> Note one\n\n- Backend\n- Full-stack\n";
+  assertEquals(applyCvPattern(pattern, extracted), expected);
+});
+
+Deno.test("applyCvPattern returns extracted text when no pattern section matches", () => {
+  const pattern = "## Name\n\n[Full Name]\n";
+  const extracted = "Victor Daniel\n";
+  assertEquals(applyCvPattern(pattern, extracted), "Victor Daniel\n");
+});
+
+Deno.test("applyCvPattern includes nested block headings in section content", () => {
+  const pattern = "## Experience\n\n- [Entry]\n";
+  const extracted =
+    "## Experience\n\n### HERMANOS — Fullstack Software Developer\n\n- Period: 10/2024 – 12/2026\n";
+  const expected =
+    "## Experience\n\n### HERMANOS — Fullstack Software Developer\n- Period: 10/2024 – 12/2026\n";
+  assertEquals(applyCvPattern(pattern, extracted), expected);
+});
+
+Deno.test("applyCvPattern drops pattern blocks without extracted counterpart", () => {
+  const pattern =
+    "## Name\n\n[Full Name]\n## Experience\n\n- Period: [Period]\n";
+  const extracted = "## Name\n\nVictor\n";
+  assertEquals(applyCvPattern(pattern, extracted), "## Name\n\nVictor\n");
+});
+
+Deno.test("resolveCvPatternPath defaults to the pattern next to the Markdown", () => {
+  assertEquals(resolveCvPatternPath("./data/cv.md"), "./data/cv-pattern.md");
+  assertEquals(resolveCvPatternPath("cv.md"), "cv-pattern.md");
+  assertEquals(
+    resolveCvPatternPath("./data/cv.md", "./other/pattern.md"),
+    "./other/pattern.md",
+  );
+});
+
+Deno.test("conversion writes Markdown structured by the CV pattern", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const pdfPath = `${dir}/cv.pdf`;
+    const mdPath = `${dir}/cv.md`;
+    await Deno.writeFile(pdfPath, new Uint8Array([0x25, 0x50, 0x44, 0x46]));
+    await Deno.writeTextFile(
+      `${dir}/cv-pattern.md`,
+      "## Name\n\n[Full Name]\n",
+    );
+    const result = await ensureCvMarkdownFromPdfOnStartup({
+      pdfPath,
+      mdPath,
+      extractPdfToMarkdown: async () => "## Name\n\nVictor Daniel\n",
+    });
+
+    assertEquals(result.status, "converted");
+    assertEquals(await Deno.readTextFile(mdPath), "## Name\n\nVictor Daniel\n");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("conversion honors patternPath option", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const pdfPath = `${dir}/cv.pdf`;
+    const mdPath = `${dir}/cv.md`;
+    const patternPath = `${dir}/custom-pattern.md`;
+    await Deno.writeFile(pdfPath, new Uint8Array([0x25, 0x50, 0x44, 0x46]));
+    await Deno.writeTextFile(patternPath, "## Name\n\n[Full Name]\n");
+    const result = await ensureCvMarkdownFromPdfOnStartup({
+      pdfPath,
+      mdPath,
+      patternPath,
+      extractPdfToMarkdown: async () => "## Name\n\nVictor Daniel\n",
+    });
+
+    assertEquals(result.status, "converted");
+    assertEquals(await Deno.readTextFile(mdPath), "## Name\n\nVictor Daniel\n");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("conversion falls back to extracted text when the pattern is blank", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const pdfPath = `${dir}/cv.pdf`;
+    const mdPath = `${dir}/cv.md`;
+    await Deno.writeFile(pdfPath, new Uint8Array([0x25, 0x50, 0x44, 0x46]));
+    await Deno.writeTextFile(`${dir}/cv-pattern.md`, "   \n");
+    const result = await ensureCvMarkdownFromPdfOnStartup({
+      pdfPath,
+      mdPath,
+      extractPdfToMarkdown: async () => "Victor Daniel\n",
+    });
+
+    assertEquals(result.status, "converted");
+    assertEquals(await Deno.readTextFile(mdPath), "Victor Daniel\n");
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

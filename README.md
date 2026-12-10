@@ -31,9 +31,11 @@ generated emails.
   - On startup, reads `data/cv.md`.
   - At startup, if the output Markdown file at `CV_MD_PATH` (`data/cv.md` by
     default) is missing or blank and `CV_PDF_PATH` (`data/cv.pdf` by default)
-    points to a PDF, extracts PDF text into Markdown. Existing non-empty
-    Markdown is preserved; conversion failure or image-only/scanned PDFs leave
-    Markdown unchanged.
+    points to a PDF, extracts PDF text into Markdown, structured by
+    `data/cv-pattern.md` when that pattern exists (headings and structural lines
+    from the pattern are preserved; each pattern section is filled with the
+    matching extracted content). Existing non-empty Markdown is preserved;
+    conversion failure or image-only/scanned PDFs leave Markdown unchanged.
   - Telegram `/refresh` force-rebuilds `data/cv.md` from the PDF, overwriting
     existing Markdown, and replies with the conversion status plus the extracted
     profile. It force-reloads the profile (bypasses the SHA-256 cache) only when
@@ -576,8 +578,9 @@ your provider. `SMTP_FROM` falls back to `SMTP_USER`. With `SMTP_AUTH=false`,
   `Preferred Locations`, `Professional Summary`, `Experience`, `Projects`,
   `Education`, `Certifications`, `Additional Preferences`. If this output file
   is missing or blank at startup and `CV_PDF_PATH` points to a PDF, extractable
-  PDF text is written here as Markdown. Auto-generated output needs human review
-  and may need section headings, layout cleanup, or corrections.
+  PDF text is written here as Markdown, structured by `data/cv-pattern.md` when
+  that pattern exists. Auto-generated output needs human review and may need
+  section headings, layout cleanup, or corrections.
 - `data/cv.md` is the default `CV_MD_PATH`; `data/cv.pdf` is the default
   `CV_PDF_PATH`. At startup, conversion runs before profile extraction only when
   the output Markdown file is absent/empty; existing non-empty Markdown is never

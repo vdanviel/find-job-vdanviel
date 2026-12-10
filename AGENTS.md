@@ -69,6 +69,11 @@ src/
   extract local PDF text into `CV_MD_PATH`; existing non-empty Markdown is never
   overwritten at startup. No OCR; scanned PDFs need OCR/manual Markdown;
   extracted output needs human review.
+- **Pattern-structured output**: When `data/cv-pattern.md` exists (default:
+  `<dir of CV_MD_PATH>/cv-pattern.md`), the generated Markdown is built from
+  that pattern: pattern headings and non-placeholder lines are preserved, and
+  each pattern section is filled with the matching content from the extracted
+  PDF text. Without the pattern file, the extracted text is written as-is.
 - **`/refresh` forced rebuild**: Telegram `/refresh` re-extracts `CV_PDF_PATH`
   and overwrites `CV_MD_PATH` from scratch (ignores the non-empty guard), then
   replies with the conversion status plus the current profile. The profile is
@@ -421,20 +426,20 @@ See `terraform/README.md` for:
 
 ## Key Files to Understand
 
-| File                                       | Purpose                                                                   |
-| ------------------------------------------ | ------------------------------------------------------------------------- |
-| `src/main.ts`                              | Application entry, wiring, cron jobs, shutdown                            |
-| `src/config/env.ts`                        | All environment configuration                                             |
-| `src/db/database.ts`                       | SQLite schema, helpers, retention                                         |
-| `src/services/profile/ProfileExtractor.ts` | CV parsing, LLM/heuristic extraction, caching, watcher                    |
-| `src/services/profile/CvPdfToMarkdown.ts`  | PDF→Markdown: startup fallback (absent/blank) + forced `/refresh` rebuild |
-| `src/jobs/dailyRoutine.ts`                 | Core search/scoring/cover-letter/SQS pipeline                             |
-| `src/workers/sqsConsumer.ts`               | SQS consumer, retry, DLQ, idempotency                                     |
-| `src/services/queue/SQSService.ts`         | SQS client wrapper                                                        |
-| `src/services/mailer/SMTPMailer.ts`        | SMTP sending with delays, caps, idempotency                               |
-| `src/bot/telegram.ts`                      | Telegram bot, commands, approvals                                         |
-| `src/scrapers/ScraperManager.ts`           | Scraper orchestration, normalization, dedup                               |
-| `src/scrapers/types.ts`                    | Core types: JobPosting, ScraperQuery, Scraper                             |
+| File                                       | Purpose                                                                                                                           |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`                              | Application entry, wiring, cron jobs, shutdown                                                                                    |
+| `src/config/env.ts`                        | All environment configuration                                                                                                     |
+| `src/db/database.ts`                       | SQLite schema, helpers, retention                                                                                                 |
+| `src/services/profile/ProfileExtractor.ts` | CV parsing, LLM/heuristic extraction, caching, watcher                                                                            |
+| `src/services/profile/CvPdfToMarkdown.ts`  | PDF→Markdown: startup fallback (absent/blank) + forced `/refresh` rebuild; output structured by `data/cv-pattern.md` when present |
+| `src/jobs/dailyRoutine.ts`                 | Core search/scoring/cover-letter/SQS pipeline                                                                                     |
+| `src/workers/sqsConsumer.ts`               | SQS consumer, retry, DLQ, idempotency                                                                                             |
+| `src/services/queue/SQSService.ts`         | SQS client wrapper                                                                                                                |
+| `src/services/mailer/SMTPMailer.ts`        | SMTP sending with delays, caps, idempotency                                                                                       |
+| `src/bot/telegram.ts`                      | Telegram bot, commands, approvals                                                                                                 |
+| `src/scrapers/ScraperManager.ts`           | Scraper orchestration, normalization, dedup                                                                                       |
+| `src/scrapers/types.ts`                    | Core types: JobPosting, ScraperQuery, Scraper                                                                                     |
 
 ---
 
@@ -531,6 +536,7 @@ find-job-vdanviel/
 ├── docker-compose.yml           # Production compose
 ├── data/
 │   ├── cv.md                    # CV template (user edits)
+│   ├── cv-pattern.md           # CV structure pattern (optional)
 │   └── cv.pdf                   # PDF resume (user provides)
 ├── db/
 │   └── find-job-vdanviel.db     # SQLite (gitignored)

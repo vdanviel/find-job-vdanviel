@@ -153,6 +153,5 @@ well-architected software.
 
 - Work model: Remote (or Hybrid in São Paulo)
 - Contract type: CLT / PJ / International Contractor / Internship
-- Salary expectations:
 - Topics or industries to avoid: Hardware/embedded systems, low-level firmware,
   game development, high-frequency trading, gambling/betting, adult/NSFW
