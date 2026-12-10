@@ -59,9 +59,9 @@ variable "blueprint_id" {
 }
 
 variable "bundle_id" {
-  description = "Lightsail bundle ID (instance size). Default: nano_3_0 (1 vCPU, 1 GB RAM, 40 GB SSD)."
+  description = "Lightsail bundle ID (instance size). Default: small_3_0 (2 vCPU, 2 GB RAM, 60 GB SSD)."
   type        = string
-  default     = "nano_3_0"
+  default     = "small_3_0"
 
   validation {
     condition     = length(trimspace(var.bundle_id)) > 0

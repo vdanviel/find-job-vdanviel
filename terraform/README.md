@@ -166,7 +166,7 @@ name_prefix                   = "find-job-vdanviel"
 environment                   = "production"
 availability_zone             = "us-east-1a"
 blueprint_id                  = "ubuntu_24_04"
-bundle_id                     = "nano_3_0"
+bundle_id                     = "small_3_0"
 # key_pair_name               = "existing-lightsail-key-pair"
 
 ssm_activation_registration_limit = 5
