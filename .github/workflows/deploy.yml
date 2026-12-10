@@ -27,29 +27,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Define available crons
-        id: available-crons
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          crons='[{"name":"daily-job-search-and-applications","scheduleSource":"DAILY_CRON","defaultSchedule":"0 9 * * *","actualSchedule":"unknown; configured on Lightsail","source":"src/main.ts"},{"name":"prune-viewed-jobs-older-than-one-month","schedule":"17 3 * * *","source":"src/main.ts"}]'
-
-          echo "crons=${crons}" >> "${GITHUB_OUTPUT:-/dev/null}"
-          echo "github_actions_schedules=[]" >> "${GITHUB_OUTPUT:-/dev/null}"
-
-          {
-            echo "### Crons available in the system"
-            echo
-            echo "| Name | Schedule | Source |"
-            echo "| --- | --- | --- |"
-            echo "| \`daily-job-search-and-applications\` | \`DAILY_CRON\`; default \`0 9 * * *\`; actual Lightsail override not read | \`src/main.ts\` |"
-            echo "| \`prune-viewed-jobs-older-than-one-month\` | \`17 3 * * *\` | \`src/main.ts\` |"
-            echo
-            echo "GitHub Actions schedule triggers: none."
-            echo "This step inventories schedules; it does not register new schedules."
-          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-
       - name: Setup Deno
         uses: denoland/setup-deno@v2
         with:
