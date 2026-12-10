@@ -40,8 +40,9 @@ generated emails.
   - Honest heuristic fallback if LLM extraction is unavailable; personalized
     applications are **not** fabricated when no LLM is configured.
 - **Telegram** (`grammy`)
-  - Incoming messages are accepted from any chat; `ALLOWED_CHAT_ID` receives
-    app-initiated notifications and approval requests.
+  - Incoming messages are accepted from any chat; a chat is registered when it
+    sends `/start` or any message, and app-initiated notifications and approval
+    requests go to every registered chat.
   - Commands: `/start`, `/help`, `/id`, `/profile`, `/refresh`, `/search`,
     `/jobs`, `/daily`, `/status`, `/stats`, `/prune`.
   - Free conversation and natural-language job search.
@@ -404,7 +405,7 @@ default credential chain.
 2. Merge `app_env` output into `.env` (non-secret values only), then add
    secrets:
    - AWS access keys for the IAM user
-   - Telegram: `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`
+   - Telegram: `TELEGRAM_BOT_TOKEN` (chats are discovered via `/start`)
    - SMTP: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, etc.
    - LLM provider keys (unless using Bedrock from `app_env`)
 3. Run: `docker compose up -d`
@@ -523,19 +524,15 @@ your provider. `SMTP_FROM` falls back to `SMTP_USER`. With `SMTP_AUTH=false`,
 ## Telegram
 
 1. Create a bot with BotFather; copy `TELEGRAM_BOT_TOKEN`.
-2. Find the numeric chat id that should receive app-initiated notifications and
-   approval requests. Send `/id` to the bot in the target chat and use the
-   returned `chat_id`; trusted chat-id bots, Telegram Bot API `getUpdates`, or
-   logging `ctx.chat.id` also work. Group ids can be negative.
-3. Set `ALLOWED_CHAT_ID`. Incoming messages are not restricted; this chat
-   receives notifications/approvals. Command responses are sent to the chat
-   where each command was sent. Daily-routine messages are also sent to every
-   chat recorded in `telegram_chats`, including chats the bot has received
-   messages from after this feature was enabled; chats recorded only before it
-   was enabled cannot be recovered automatically. `ALLOWED_CHAT_ID` and chats
-   recorded in `telegram_chats` are deduplicated. Per-application approvals and
-   other app-initiated notifications outside the daily routine still use
-   `ALLOWED_CHAT_ID`.
+2. Send `/start` (or any message) to the bot from each chat that should receive
+   app-initiated notifications and approval requests. Every chat that talks to
+   the bot is registered in `telegram_chats`; use `/id` to see its chat id.
+   Group ids can be negative. Incoming messages are not restricted.
+3. Notifications and approval requests are broadcast to all registered chats;
+   command responses are sent to the chat where each command was sent. Chats
+   recorded only before this feature was enabled cannot be recovered
+   automatically. With no registered chats, the bot starts normally and
+   notifications are skipped until someone sends `/start`.
 4. `REQUIRE_TELEGRAM_APPROVAL=false`: matching jobs with public contact email
    are sent automatically after SQS processing.
    `REQUIRE_TELEGRAM_APPROVAL=true`: each email waits for **✅ Aprovar e
@@ -636,7 +633,6 @@ AWS_REGION=us-east-1
 SQS_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/123456789012/find-job-vdanviel
 SQS_DLQ_URL=https://sqs.us-east-1.amazonaws.com/123456789012/find-job-vdanviel-dlq
 TELEGRAM_BOT_TOKEN=
-ALLOWED_CHAT_ID=
 SMTP_HOST=
 SMTP_PORT=465
 SMTP_USER=

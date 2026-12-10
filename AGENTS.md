@@ -112,7 +112,8 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 ### 5. Telegram Bot (grammy)
 
 - **Incoming chats**: not restricted
-- **Notification destination**: `ALLOWED_CHAT_ID`
+- **Notification destination**: all chats registered when they send `/start` or
+  any message (no fixed chat id)
 - **Commands**: `/start`, `/help`, `/profile`, `/refresh`, `/search`, `/jobs`,
   `/daily`, `/status`, `/stats`, `/prune`
 - **Free conversation**: Natural language job search
@@ -164,7 +165,6 @@ extracts contacts, deduplicates.
 SQS_QUEUE_URL=
 SQS_DLQ_URL=
 TELEGRAM_BOT_TOKEN=
-ALLOWED_CHAT_ID=
 SMTP_HOST=
 SMTP_PORT=465
 SMTP_FROM=
@@ -473,7 +473,7 @@ migrations if needed.
 | "LLM provider not configured" | Verify `LLM_PROVIDER` + required API key env vars                                                    |
 | No jobs found                 | Check scraper logs; verify `KENOBY_COMPANIES`/`FEEDZ_COMPANIES`/`GITHUB_TOKEN`/`WEB_SEARCH_PROVIDER` |
 | Emails not sending            | Check `SMTP_*` vars; `MAX_EMAILS_PER_DAY`; `sent_emails` table for duplicates; SQS consumer logs     |
-| Telegram not working          | Verify `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`; check bot logs                                       |
+| Telegram not working          | Verify `TELEGRAM_BOT_TOKEN`; send `/start` to register a chat; check bot logs                        |
 | SQS errors                    | Verify queue URLs, AWS credentials (default chain), region, IAM permissions                          |
 | DB locked                     | Ensure single consumer instance; check WAL mode; `PRAGMA busy_timeout`                               |
 

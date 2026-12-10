@@ -277,7 +277,8 @@ local scratch; delete them when no longer needed. Then fill required secrets in
 - **AWS app runtime credentials**: create access keys for the IAM user
   (`iam_user_name` output) and add to `.env` or `~/.aws/credentials`. Do not add
   keys to Terraform.
-- **Telegram**: `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`; optional
+- **Telegram**: `TELEGRAM_BOT_TOKEN`; chats are discovered automatically when
+  they send `/start` or any message (no chat id variable); optional
   `REQUIRE_TELEGRAM_APPROVAL`, approval workflow; no token in
   cloud-init/tfvars/user_data/outputs.
 - **SMTP**: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`,

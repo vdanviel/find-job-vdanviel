@@ -6,24 +6,28 @@ import {
   recordTelegramChat,
 } from "../../src/db/database.ts";
 
-Deno.test("daily routine recipients include known chats, ALLOWED_CHAT_ID, and no duplicates", async () => {
+Deno.test("known Telegram chat recipients are the registered chats without duplicates", async () => {
   closeDatabase();
   await initDatabase(":memory:");
-  const previousAllowedChatId = Deno.env.get("ALLOWED_CHAT_ID");
   try {
     recordTelegramChat(123, "private");
     recordTelegramChat(-456, "group");
-    Deno.env.set("ALLOWED_CHAT_ID", "456");
+    recordTelegramChat(123, "private");
 
     const recipients = knownTelegramChatRecipients();
-    assertEquals(recipients.length, 3);
-    assertEquals(new Set(recipients), new Set([123, -456, 456]));
+    assertEquals(recipients.length, 2);
+    assertEquals(new Set(recipients), new Set([123, -456]));
   } finally {
-    if (previousAllowedChatId === undefined) {
-      Deno.env.delete("ALLOWED_CHAT_ID");
-    } else {
-      Deno.env.set("ALLOWED_CHAT_ID", previousAllowedChatId);
-    }
+    closeDatabase();
+  }
+});
+
+Deno.test("known Telegram chat recipients is empty when no chat was registered", async () => {
+  closeDatabase();
+  await initDatabase(":memory:");
+  try {
+    assertEquals(knownTelegramChatRecipients(), []);
+  } finally {
     closeDatabase();
   }
 });

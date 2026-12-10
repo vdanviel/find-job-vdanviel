@@ -68,8 +68,9 @@ Telegram, completely candidate-agnostic (white-label):
   `data/cv.pdf`.
 
 - **Telegram:** `grammy` (`npm:grammy`) accepting incoming messages from any
-  chat; `ALLOWED_CHAT_ID` receives app-initiated notifications and approvals,
-  supporting commands and free conversation.
+  chat; every chat that sends `/start` or any message is registered and receives
+  app-initiated notifications and approvals, supporting commands and free
+  conversation.
 
 ### Job Sources (Brazil + Abroad)
 

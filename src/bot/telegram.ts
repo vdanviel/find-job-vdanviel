@@ -1,4 +1,4 @@
-import { Bot, type Context, InlineKeyboard } from "npm:grammy";
+import { Bot, type Context, GrammyError, InlineKeyboard } from "npm:grammy";
 import { env } from "../config/env.ts";
 import {
   getSeenJobCount,
@@ -32,6 +32,7 @@ interface PendingApproval {
 let bot: Bot | null = null;
 let botId: number | null = null;
 let botStarted = false;
+let announcedNoKnownChats = false;
 let services: TelegramServices | null = null;
 const pendingApprovals = new Map<string, PendingApproval>();
 const pendingEdits = new Map<string, string>();
@@ -44,11 +45,8 @@ export function startTelegramBot(
 ): Bot | null {
   services = telegramServices;
   const token = env.TELEGRAM_BOT_TOKEN;
-  const notificationChatId = env.ALLOWED_CHAT_ID;
-  if (!token || !notificationChatId) {
-    console.warn(
-      "Telegram disabled: TELEGRAM_BOT_TOKEN and ALLOWED_CHAT_ID (notification chat) are required.",
-    );
+  if (!token) {
+    console.warn("Telegram disabled: TELEGRAM_BOT_TOKEN is required.");
     return null;
   }
 
@@ -59,7 +57,7 @@ export function startTelegramBot(
     onStart: (botInfo) => {
       botId = botInfo.id;
       console.info(
-        `Telegram bot @${botInfo.username} started; notifications to chat ${notificationChatId}; incoming chats not restricted.`,
+        `Telegram bot @${botInfo.username} started; ${knownTelegramChatRecipients().length} known chat(s) for notifications; incoming chats not restricted.`,
       );
     },
   }).catch((error) => {
@@ -81,25 +79,19 @@ export async function stopTelegramBot(): Promise<void> {
 }
 
 export async function notifyTelegram(text: string): Promise<void> {
-  await sendTelegramMessage(text);
+  await notifyTelegramToAllKnownChats(text);
 }
 
 export async function sendTelegramMessage(
   text: string,
   keyboard?: InlineKeyboard,
 ): Promise<void> {
-  if (!bot) {
-    console.info(`[telegram disabled] ${text.slice(0, 500)}`);
-    return;
-  }
-  const chatId = telegramChatId();
-  if (chatId === null) return;
-
-  await sendTelegramChunksToChat(bot, chatId, text, keyboard);
+  await notifyTelegramToAllKnownChats(text, keyboard);
 }
 
 export async function notifyTelegramToAllKnownChats(
   text: string,
+  keyboard?: InlineKeyboard,
 ): Promise<void> {
   const telegram = bot;
   if (!telegram) {
@@ -108,20 +100,35 @@ export async function notifyTelegramToAllKnownChats(
   }
 
   const recipients = knownTelegramChatRecipients();
-  if (!recipients.length) return;
+  if (!recipients.length) {
+    if (!announcedNoKnownChats) {
+      console.info(
+        "[telegram] Nenhum chat conhecido; envie /start ao bot para registrar um chat e receber notificações.",
+      );
+      announcedNoKnownChats = true;
+    }
+    return;
+  }
+  announcedNoKnownChats = false;
 
   const results = await Promise.allSettled(
     recipients.map((chatId) =>
-      sendTelegramChunksToChat(telegram, chatId, text)
+      sendTelegramChunksToChat(telegram, chatId, text, keyboard)
     ),
   );
   for (let i = 0; i < results.length; i++) {
     const result = results[i];
     if (result.status === "rejected") {
+      const reason: unknown = result.reason;
+      // grammY errors from direct API calls bypass bot.catch; surface the
+      // Telegram code (e.g. 403 blocked, 400 chat not found) for diagnosis.
+      const detail = reason instanceof GrammyError
+        ? `${reason.error_code} ${reason.description}`
+        : formatError(reason);
       console.warn(
-        `Telegram broadcast failed for chat ${String(recipients[i])}: ${
-          formatError(result.reason)
-        }`,
+        `Telegram broadcast failed for chat ${
+          String(recipients[i])
+        }: ${detail}`,
       );
     }
   }
@@ -160,7 +167,6 @@ export function knownTelegramChatRecipients(): Array<number | string> {
   } catch (error) {
     console.warn(`Failed to list known Telegram chats: ${formatError(error)}`);
   }
-  add(telegramChatId());
   return recipients;
 }
 
@@ -173,9 +179,8 @@ export async function requestTelegramApproval(
     );
     return null;
   }
+  if (!knownTelegramChatRecipients().length) return null;
 
-  const chatId = telegramChatId();
-  if (chatId === null) return null;
   const token = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
 
   const resultPromise = new Promise<JobApplicationMessage | null>((resolve) => {
@@ -695,10 +700,6 @@ function splitTelegramMessage(text: string, maxLength = 3_800): string[] {
   }
   if (remaining) chunks.push(remaining);
   return chunks;
-}
-
-function telegramChatId(): number | string | null {
-  return rawTelegramChatId(env.ALLOWED_CHAT_ID);
 }
 
 function rawTelegramChatId(rawValue: string): number | string | null {

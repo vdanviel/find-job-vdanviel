@@ -33,7 +33,6 @@ export async function main(): Promise<void> {
   requireRuntimeEnv("SQS_QUEUE_URL");
   requireRuntimeEnv("SQS_DLQ_URL");
   requireRuntimeEnv("TELEGRAM_BOT_TOKEN");
-  requireRuntimeEnv("ALLOWED_CHAT_ID");
   requireRuntimeEnv("SMTP_HOST");
   if (env.SMTP_AUTH) {
     requireRuntimeEnv("SMTP_USER");

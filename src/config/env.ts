@@ -113,9 +113,6 @@ export const env = {
   get TELEGRAM_BOT_TOKEN() {
     return getEnv("TELEGRAM_BOT_TOKEN");
   },
-  get ALLOWED_CHAT_ID() {
-    return getEnv("ALLOWED_CHAT_ID");
-  },
   get REQUIRE_TELEGRAM_APPROVAL() {
     return getBoolean("REQUIRE_TELEGRAM_APPROVAL", false);
   },
@@ -231,7 +228,6 @@ export function assertRuntimeConfig(): void {
   // can also target it, and permanent poison messages can be moved explicitly.
   requireEnv("SQS_DLQ_URL");
   requireEnv("TELEGRAM_BOT_TOKEN");
-  requireEnv("ALLOWED_CHAT_ID");
   requireEnv("SMTP_HOST");
   if (env.SMTP_AUTH) {
     requireEnv("SMTP_USER");
