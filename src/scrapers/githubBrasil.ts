@@ -7,6 +7,9 @@ import { queryVariants } from "./htmlListing.ts";
 import { getEnv, getList } from "../config/env.ts";
 
 const GITHUB_SEARCH_ISSUES = "https://api.github.com/search/issues";
+// `remoteintech/remote-jobs` is intentionally absent: it is a company
+// directory (career-page profiles), not a job board, so its issues are
+// site bugs rather than openings.
 const DEFAULT_REPOSITORIES = [
   "backend-br/vagas",
   "frontendbr/vagas",
@@ -14,6 +17,7 @@ const DEFAULT_REPOSITORIES = [
   "phpdevbr/vagas",
   "qa-brasil/vagas",
   "androiddevbr/vagas",
+  "dotnetdevbr/vagas",
 ];
 
 interface GitHubIssue {
@@ -76,7 +80,7 @@ export async function scrapeGitHubBrasil(
           source: "github-brasil",
           sourceId: cleanText(issue.id ?? `${repo}#${issue.number}`),
           title,
-          company: inferCompany(body, repo),
+          company: inferCompany(body, repo, title),
           description: stripHtml(body),
           url: htmlURL,
           applyUrl: contactEmails[0] ? `mailto:${contactEmails[0]}` : htmlURL,
@@ -106,7 +110,17 @@ export async function scrapeGitHubBrasil(
   return jobs.slice(0, query.limit ?? 30);
 }
 
-export function inferCompany(body: string, repo: string): string {
+export function inferCompany(
+  body: string,
+  repo: string,
+  title = "",
+): string {
+  // BR vagas convention: `[City] Role na Empresa (PJ, ...)` / `Role @ Empresa`.
+  const titleMatch = title.match(/\s(?:na|@)\s+([^\n\r]+)$/i);
+  const fromTitle = cleanText(
+    titleMatch?.[1]?.replace(/\s*\([^)]*\)\s*$/, "").replace(/\s*-\s*$/, ""),
+  );
+  if (fromTitle) return fromTitle;
   const match = body.match(
     /(?:empresa|company|companhia)\s*[:\-]\s*([^\n\r.;]{2,100})/i,
   );

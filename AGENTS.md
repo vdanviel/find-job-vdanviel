@@ -38,7 +38,7 @@ src/
     ├── types.ts                     # JobPosting, ScraperQuery, Scraper interfaces
     ├── ScraperManager.ts            # Concurrent scrapers, error isolation, dedup
     ├── contactExtractor.ts          # Email extraction from descriptions/metadata
-    └── [18 scraper implementations] # Brazil + international sources
+    └── [30 scraper implementations] # Brazil + international sources
 ```
 
 ---
@@ -157,35 +157,54 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 
 ---
 
-## Scrapers (18 sources)
+## Scrapers (30 sources)
 
 ### Brazil
 
-| Scraper       | Source        | Config                                    |
-| ------------- | ------------- | ----------------------------------------- |
-| Gupy          | gupy          | Public API                                |
-| Solides       | solides       | `FEEDZ_COMPANIES` slugs/URLs              |
-| Kenoby        | kenoby        | `KENOBY_COMPANIES` slugs/URLs             |
-| Feedz         | feedz         | `FEEDZ_COMPANIES` slugs/URLs              |
-| Programathor  | programathor  | Public board                              |
-| GeekHunter    | geekhunter    | Public API                                |
-| GitHub Brasil | github-brasil | `GITHUB_TOKEN`, `GITHUB_JOB_REPOSITORIES` |
-| InfoJobs BR   | infojobs-br   | Public                                    |
+| Scraper       | Source        | Config                                      |
+| ------------- | ------------- | ------------------------------------------- |
+| Gupy          | gupy          | Public API                                  |
+| Solides       | solides       | `FEEDZ_COMPANIES` slugs/URLs                |
+| Kenoby        | kenoby        | `KENOBY_COMPANIES` slugs/URLs               |
+| Feedz         | feedz         | `FEEDZ_COMPANIES` slugs/URLs                |
+| Programathor  | programathor  | Public board                                |
+| GeekHunter    | geekhunter    | Public API                                  |
+| GitHub Brasil | github-brasil | `GITHUB_TOKEN`, `GITHUB_JOB_REPOSITORIES`   |
+| InfoJobs BR   | infojobs-br   | Public                                      |
+| InHire        | inhire        | Public API per tenant; `INHIRE_TENANTS`     |
+| Pandapé       | pandape       | Per-tenant SSR+JSON-LD; `PANDAPE_COMPANIES` |
+| Trampos.co    | trampos       | Public JSON feed (local keyword filter)     |
+| Get on Board  | get-on-board  | Public API v0 search (no key)               |
 
 ### International / Global Remote
 
-| Scraper          | Source         | Config                                                      |
-| ---------------- | -------------- | ----------------------------------------------------------- |
-| Remotive         | remotive       | Public API                                                  |
-| Arbeitnow        | arbeitnow      | Public API                                                  |
-| Jobicy           | jobicy         | Public API                                                  |
-| RemoteOK         | remoteok       | Public API                                                  |
-| We Work Remotely | weworkremotely | Public API                                                  |
-| Web Search       | web-search     | `WEB_SEARCH_PROVIDER` (brave/tavily/custom) + API keys      |
-| Greenhouse       | greenhouse     | Public API (no key); `GREENHOUSE_BOARDS` overrides defaults |
-| Lever            | lever          | Public API (no key); `LEVER_COMPANIES` overrides defaults   |
-| Ashby            | ashby          | Public API (no key); `ASHBY_BOARDS` overrides defaults      |
-| Hacker News      | hacker-news    | Algolia + Firebase (no key); latest "Who is hiring" thread  |
+| Scraper          | Source          | Config                                                           |
+| ---------------- | --------------- | ---------------------------------------------------------------- |
+| Remotive         | remotive        | Public API                                                       |
+| Arbeitnow        | arbeitnow       | Public API                                                       |
+| Jobicy           | jobicy          | Public API                                                       |
+| RemoteOK         | remoteok        | Public API                                                       |
+| We Work Remotely | weworkremotely  | Public API                                                       |
+| Web Search       | web-search      | `WEB_SEARCH_PROVIDER` (brave/tavily/custom) + API keys           |
+| Greenhouse       | greenhouse      | Public API (no key); `GREENHOUSE_BOARDS` overrides defaults      |
+| Lever            | lever           | Public API (no key); `LEVER_COMPANIES` overrides defaults        |
+| Ashby            | ashby           | Public API (no key); `ASHBY_BOARDS` overrides defaults           |
+| Workable         | workable        | Public cross-employer search API (no key)                        |
+| SmartRecruiters  | smartrecruiters | Public Posting API; `SMARTRECRUITERS_COMPANIES` (case-sensitive) |
+| Breezy HR        | breezy-hr       | Keyless feed `/{company}.breezy.hr/json`; `BREEZY_COMPANIES`     |
+| Recruitee        | recruitee       | Careers-site API; `RECRUITEE_COMPANIES`                          |
+| Teamtailor       | teamtailor      | Public `/jobs.json` feed; `TEAMTAILOR_HOSTS`                     |
+| Himalayas        | himalayas       | Public API (optional `HIMALAYAS_API_KEY`)                        |
+| Working Nomads   | working-nomads  | Public feed (local keyword filter)                               |
+| 4 Day Week       | 4dayweek        | Public API v2 (no key)                                           |
+| Hacker News      | hacker-news     | Algolia + Firebase (no key); latest "Who is hiring" thread       |
+
+**Not implemented (no reliable public API, validated 2026-12-10):** Catho and
+Vagas.com.br (HTML-only, anti-bot), APInfo (HTML + aggressive rate limit),
+Revelo (BR board gone), Coodesh (session-token API), Torre (key-gated, no
+keyword search), Wellfound/Built In/Y Combinator Work at a Startup (no public
+API, fragile HTML), Compleo (per-tenant, no public discovery), and
+`remoteintech` (company directory, not a job board).
 
 **ScraperManager**: Runs all concurrently, isolates errors, normalizes fields,
 extracts contacts, deduplicates.
@@ -252,7 +271,7 @@ credentials. Canonical names are fixed by AWS SDK v3; do not invent aliases.
                             ▼
 ┌─────────────┐     ┌──────────────┐     ┌─────────────┐
 │  Scrapers   │◀───│ ScraperManager │───▶│  JobPosting[]│
-│ (18 sources)│     │ (concurrent)   │     │ (normalized) │
+│ (30 sources)│     │ (concurrent)   │     │ (normalized) │
 └─────────────┘     └──────────────┘     └──────┬──────┘
                                                  │
                             ┌────────────────────┘
@@ -419,7 +438,7 @@ See `terraform/README.md` for:
 
 - **Interface**:
   `Scraper { name, source, search(query): Promise<JobPosting[]> }`
-- **Factory**: `createDefaultScrapers()` returns array of 18 scrapers
+- **Factory**: `createDefaultScrapers()` returns array of 30 scrapers
 - **Error isolation**: `Promise.allSettled` - one scraper failure doesn't stop
   others
 - **Normalization**: `normalizeAndDedupeJobs()` - by id, canonical URL,

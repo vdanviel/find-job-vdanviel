@@ -37,7 +37,7 @@ Deno.test("deduplicates by URL and merges contact emails", () => {
   );
 });
 
-// Objective: blocked scrapers are gone; conditional scrapers stay registered.
+// Objective: blocked scrapers stay gone; conditional scrapers stay registered.
 Deno.test("createDefaultScrapers excludes removed, keeps conditional", () => {
   // Arrange & Act
   const scrapers = createDefaultScrapers();
@@ -45,11 +45,9 @@ Deno.test("createDefaultScrapers excludes removed, keeps conditional", () => {
   const sources = scrapers.map((scraper) => scraper.source);
 
   // Assert
-  assertEquals(scrapers.length, 18);
+  assertEquals(scrapers.length, 30);
   assert(!names.includes("cathoPublic"));
-  assert(!names.includes("inhire"));
   assert(!sources.includes("catho-public"));
-  assert(!sources.includes("inhire"));
   assert(names.includes("jobicy"));
   assert(names.includes("kenoby"));
   assert(names.includes("feedz"));
@@ -58,10 +56,28 @@ Deno.test("createDefaultScrapers excludes removed, keeps conditional", () => {
   assert(names.includes("lever"));
   assert(names.includes("ashby"));
   assert(names.includes("hackerNews"));
+  assert(names.includes("workable"));
+  assert(names.includes("smartRecruiters"));
+  assert(names.includes("breezyHr"));
+  assert(names.includes("recruitee"));
+  assert(names.includes("teamtailor"));
+  assert(names.includes("inhire"));
+  assert(names.includes("pandape"));
+  assert(names.includes("trampos"));
+  assert(names.includes("getOnBoard"));
+  assert(names.includes("himalayas"));
+  assert(names.includes("workingNomads"));
+  assert(names.includes("fourDayWeek"));
   assert(sources.includes("greenhouse"));
   assert(sources.includes("lever"));
   assert(sources.includes("ashby"));
   assert(sources.includes("hacker-news"));
+  assert(sources.includes("smartrecruiters"));
+  assert(sources.includes("breezy-hr"));
+  assert(sources.includes("inhire"));
+  assert(sources.includes("get-on-board"));
+  assert(sources.includes("working-nomads"));
+  assert(sources.includes("4dayweek"));
 });
 
 Deno.test("search returns jobs from working scrapers when one scraper fails", async () => {

@@ -129,12 +129,14 @@ matching the job: `data/cv/CV_PTBR.pdf` for Portuguese-language jobs and
   - Local process locks + DB uniqueness reduce duplicate sends; external side
     effects and database writes cannot be committed in one transaction with
     SMTP.
-- **Job scrapers** (18) in `src/scrapers/`
+- **Job scrapers** (30) in `src/scrapers/`
   - **Brazil:** `gupy`, `solides`, `kenoby`, `feedz`, `programathor`,
-    `geekhunter`, `githubBrasil`, `infojobsBr`.
+    `geekhunter`, `githubBrasil`, `infojobsBr`, `inhire`, `pandape`, `trampos`,
+    `getOnBoard`.
   - **International/global remote:** `remotive`, `arbeitnow`, `jobicy`,
     `remoteok`, `weworkremotely`, `webSearch`, `greenhouse`, `lever`, `ashby`,
-    `hackerNews`.
+    `workable`, `smartRecruiters`, `breezyHr`, `recruitee`, `teamtailor`,
+    `himalayas`, `workingNomads`, `fourDayWeek`, `hackerNews`.
   - `ScraperManager` runs connectors concurrently, isolates errors, normalizes
     fields, extracts contacts, deduplicates by id/canonical URL/title+company,
     optionally filters recency.
@@ -149,14 +151,23 @@ matching the job: `data/cv/CV_PTBR.pdf` for Portuguese-language jobs and
     full public board URLs.
   - `GITHUB_TOKEN`: optional token for GitHub search rate limits.
   - `GITHUB_JOB_REPOSITORIES`: comma-separated `owner/repo` list; defaults to
-    `backend-br/vagas`, `frontend-br/vagas`, `react-brasil/vagas`,
-    `phpdevbr/vagas`, `qa-brasil/vagas`, `androiddevbr/vagas`.
-  - `GREENHOUSE_BOARDS` / `LEVER_COMPANIES` / `ASHBY_BOARDS`: comma-separated
+    `backend-br/vagas`, `frontendbr/vagas`, `react-brasil/vagas`,
+    `phpdevbr/vagas`, `qa-brasil/vagas`, `androiddevbr/vagas`,
+    `dotnetdevbr/vagas`. (`remoteintech/remote-jobs` is a company directory, not
+    a job board, so it is not scraped.)
+  - `GREENHOUSE_BOARDS` / `LEVER_COMPANIES` / `ASHBY_BOARDS` /
+    `SMARTRECRUITERS_COMPANIES` / `BREEZY_COMPANIES` / `RECRUITEE_COMPANIES` /
+    `TEAMTAILOR_HOSTS` / `INHIRE_TENANTS` / `PANDAPE_COMPANIES`: comma-separated
     board/company tokens overriding the curated, live-validated defaults in
-    `src/scrapers/{greenhouse,lever,ashby}.ts` (public APIs, no key). Greenhouse
-    accepts plain tokens or board URLs. Hacker News (`hackerNews`) reads the
-    latest "Who is hiring" thread via Algolia/Firebase and needs no
-    configuration.
+    `src/scrapers/*.ts` (public APIs/feeds, no key). Greenhouse accepts plain
+    tokens or board URLs. SmartRecruiters identifiers are case-sensitive (e.g.
+    `Ubisoft2`); Teamtailor takes full career-site hosts (or bare slugs). Hacker
+    News (`hackerNews`) reads the latest "Who is hiring" thread via
+    Algolia/Firebase and needs no configuration. Workable, Himalayas (optional
+    `HIMALAYAS_API_KEY`), Working Nomads, 4 Day Week, Trampos, and Get on Board
+    are keyword/feed boards needing no configuration. Not implemented (no
+    reliable public API): Catho, Vagas.com.br, APInfo, Revelo, Coodesh, Torre,
+    Wellfound, Built In, Y Combinator, and Compleo.
   - `WEB_SEARCH_PROVIDER=brave|tavily|custom`, `WEB_SEARCH_API_KEY`,
     `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`.
   - `WEB_SEARCH_URL_TEMPLATE`: custom indexed-search URL containing `{query}` or

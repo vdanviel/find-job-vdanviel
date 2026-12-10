@@ -19,6 +19,18 @@ export type JobSource =
   | "lever"
   | "ashby"
   | "hacker-news"
+  | "workable"
+  | "smartrecruiters"
+  | "breezy-hr"
+  | "recruitee"
+  | "teamtailor"
+  | "inhire"
+  | "pandape"
+  | "trampos"
+  | "get-on-board"
+  | "himalayas"
+  | "working-nomads"
+  | "4dayweek"
   | string;
 
 export interface JobPosting {

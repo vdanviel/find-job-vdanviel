@@ -1,22 +1,34 @@
 import { scrapeArbeitnow } from "./arbeitnow.ts";
 import { scrapeAshby } from "./ashby.ts";
 import { extractContactEmails } from "./contactExtractor.ts";
+import { scrapeBreezyHr } from "./breezyHr.ts";
 import { scrapeFeedz } from "./feedz.ts";
+import { scrapeFourDayWeek } from "./fourDayWeek.ts";
 import { scrapeGeekHunter } from "./geekhunter.ts";
+import { scrapeGetOnBoard } from "./getOnBoard.ts";
 import { scrapeGitHubBrasil } from "./githubBrasil.ts";
 import { scrapeGreenhouse } from "./greenhouse.ts";
 import { scrapeGupy } from "./gupy.ts";
 import { scrapeHackerNews } from "./hackerNews.ts";
+import { scrapeHimalayas } from "./himalayas.ts";
 import { scrapeInfoJobsBr } from "./infojobsBr.ts";
+import { scrapeInhire } from "./inhire.ts";
 import { scrapeJobicy } from "./jobicy.ts";
 import { scrapeKenoby } from "./kenoby.ts";
 import { scrapeLever } from "./lever.ts";
+import { scrapePandape } from "./pandape.ts";
 import { scrapeProgramathor } from "./programathor.ts";
+import { scrapeRecruitee } from "./recruitee.ts";
 import { scrapeRemoteOK } from "./remoteok.ts";
 import { scrapeRemotive } from "./remotive.ts";
+import { scrapeSmartRecruiters } from "./smartRecruiters.ts";
 import { scrapeSolides } from "./solides.ts";
+import { scrapeTeamtailor } from "./teamtailor.ts";
+import { scrapeTrampos } from "./trampos.ts";
 import { scrapeWeWorkRemotely } from "./weworkremotely.ts";
 import { scrapeWebSearch } from "./webSearch.ts";
+import { scrapeWorkable } from "./workable.ts";
+import { scrapeWorkingNomads } from "./workingNomads.ts";
 import type { JobPosting, Scraper, ScraperQuery } from "./types.ts";
 import {
   buildSearchKeywords,
@@ -111,6 +123,10 @@ export function createDefaultScrapers(): Scraper[] {
     scraper("geekhunter", "geekhunter", scrapeGeekHunter),
     scraper("githubBrasil", "github-brasil", scrapeGitHubBrasil),
     scraper("infojobsBr", "infojobs-br", scrapeInfoJobsBr),
+    scraper("inhire", "inhire", scrapeInhire),
+    scraper("pandape", "pandape", scrapePandape),
+    scraper("trampos", "trampos", scrapeTrampos),
+    scraper("getOnBoard", "get-on-board", scrapeGetOnBoard),
     // International / global remote
     scraper("remotive", "remotive", scrapeRemotive),
     scraper("arbeitnow", "arbeitnow", scrapeArbeitnow),
@@ -118,10 +134,18 @@ export function createDefaultScrapers(): Scraper[] {
     scraper("remoteok", "remoteok", scrapeRemoteOK),
     scraper("weworkremotely", "weworkremotely", scrapeWeWorkRemotely),
     scraper("webSearch", "web-search", scrapeWebSearch),
+    scraper("himalayas", "himalayas", scrapeHimalayas),
+    scraper("workingNomads", "working-nomads", scrapeWorkingNomads),
+    scraper("fourDayWeek", "4dayweek", scrapeFourDayWeek),
     // ATS boards (global; env-overridable company lists) + Hacker News
     scraper("greenhouse", "greenhouse", scrapeGreenhouse),
     scraper("lever", "lever", scrapeLever),
     scraper("ashby", "ashby", scrapeAshby),
+    scraper("workable", "workable", scrapeWorkable),
+    scraper("smartRecruiters", "smartrecruiters", scrapeSmartRecruiters),
+    scraper("breezyHr", "breezy-hr", scrapeBreezyHr),
+    scraper("recruitee", "recruitee", scrapeRecruitee),
+    scraper("teamtailor", "teamtailor", scrapeTeamtailor),
     scraper("hackerNews", "hacker-news", scrapeHackerNews),
   ];
 }
