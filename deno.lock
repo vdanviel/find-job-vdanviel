@@ -6,7 +6,8 @@
     "npm:@aws-sdk/client-bedrock-runtime@*": "3.1185.0",
     "npm:@aws-sdk/client-sqs@*": "3.1185.0",
     "npm:grammy@*": "1.48.0",
-    "npm:nodemailer@*": "10.6.4"
+    "npm:nodemailer@*": "10.6.4",
+    "npm:unpdf@*": "3.0.0"
   },
   "jsr": {
     "@std/assert@1.0.19": {
@@ -345,6 +346,9 @@
     },
     "tslib@2.9.1": {
       "integrity": "sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA=="
+    },
+    "unpdf@3.0.0": {
+      "integrity": "sha512-mhQzkhOZIB13g/zXCjxKBU26ymcBZvO1NJc9rYTseut8Byo9N84oPG9f7z9KI5Q9DjIvLA+R+yTo6cwRzA+lGA=="
     },
     "webidl-conversions@3.0.1": {
       "integrity": "sha512-2JAn3z8AR6rjK8Sm8orRC0h/bcl/DqL7tRPdGZ4I1CjdF+EaMLmYxBHyXuKL849eucPFhvBoxMsflfOb8kxaeQ=="

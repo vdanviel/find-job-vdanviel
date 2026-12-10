@@ -6,6 +6,7 @@ import {
 } from "./db/database.ts";
 import { LLMFactory } from "./services/llm/LLMFactory.ts";
 import type { LLMProvider } from "./services/llm/LLMProvider.ts";
+import { ensureCvMarkdownFromPdfOnStartup } from "./services/profile/CvPdfToMarkdown.ts";
 import {
   ProfileExtractor,
   startCvWatcher,
@@ -78,6 +79,34 @@ export async function main(): Promise<void> {
       ).catch(() => undefined);
     },
   );
+
+  const cvPdfConversion = await ensureCvMarkdownFromPdfOnStartup({
+    pdfPath: env.CV_PDF_PATH,
+    mdPath: env.CV_MD_PATH,
+  });
+
+  if (cvPdfConversion.status === "converted") {
+    console.info(
+      `CV PDF converted to Markdown at ${env.CV_MD_PATH}; review generated content for accuracy.`,
+    );
+  } else if (cvPdfConversion.status === "md_not_empty") {
+    console.info("CV Markdown already has content; PDF conversion skipped.");
+  } else if (cvPdfConversion.status === "pdf_not_file") {
+    console.warn(
+      `CV PDF conversion skipped: not a file at ${env.CV_PDF_PATH}.`,
+    );
+  } else if (cvPdfConversion.status === "no_text") {
+    console.warn(
+      `CV PDF conversion found no extractable text in ${env.CV_PDF_PATH}; ` +
+        "existing Markdown was left unchanged. Scanned PDFs need OCR or manual Markdown.",
+    );
+  } else if (cvPdfConversion.status === "failed") {
+    console.warn(
+      `CV PDF conversion failed; continuing with existing Markdown: ${
+        cvPdfConversion.error ?? "unknown error"
+      }`,
+    );
+  }
 
   await profileExtractor.reload();
   console.info(`CV profile loaded from ${env.CV_MD_PATH}.`);

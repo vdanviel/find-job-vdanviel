@@ -63,8 +63,14 @@ src/
 
 ### 1. CV-Driven Profile Extraction
 
-- **Source**: `data/cv.md` (structured Markdown template)
-- **On startup**: Reads CV, extracts profile via LLM (or heuristic fallback)
+- **Source**: `data/cv.md` (structured Markdown template; `CV_MD_PATH`)
+- **PDF→Markdown startup fallback**: If output Markdown at `CV_MD_PATH` is
+  missing/blank and `CV_PDF_PATH` (`data/cv.pdf` by default) points to a PDF,
+  extract local PDF text into `CV_MD_PATH`; existing non-empty Markdown is never
+  overwritten. Conversion is startup-only, not part of `/refresh`; no OCR;
+  scanned PDFs need OCR/manual Markdown; extracted output needs human review.
+- **On startup**: Reads CV Markdown, extracts profile via LLM (or heuristic
+  fallback)
 - **Caching**: SQLite cache keyed by SHA-256 of CV content
 - **Watcher**: `Deno.watchFs` monitors CV file changes (debounced 500ms)
 - **No fabrication**: Heuristic fallback only uses facts from CV; never invents
@@ -403,6 +409,7 @@ See `terraform/README.md` for:
 | `src/config/env.ts`                        | All environment configuration                          |
 | `src/db/database.ts`                       | SQLite schema, helpers, retention                      |
 | `src/services/profile/ProfileExtractor.ts` | CV parsing, LLM/heuristic extraction, caching, watcher |
+| `src/services/profile/CvPdfToMarkdown.ts`  | Startup PDF→Markdown when CV Markdown is absent/blank  |
 | `src/jobs/dailyRoutine.ts`                 | Core search/scoring/cover-letter/SQS pipeline          |
 | `src/workers/sqsConsumer.ts`               | SQS consumer, retry, DLQ, idempotency                  |
 | `src/services/queue/SQSService.ts`         | SQS client wrapper                                     |
