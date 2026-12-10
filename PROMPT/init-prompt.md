@@ -67,7 +67,8 @@ Telegram, completely candidate-agnostic (white-label):
   (`MAX_EMAILS_PER_DAY=40` and random delay between sends), attaching
   `data/cv.pdf`.
 
-- **Telegram:** `grammy` (`npm:grammy`) restricted to `ALLOWED_CHAT_ID`,
+- **Telegram:** `grammy` (`npm:grammy`) accepting incoming messages from any
+  chat; `ALLOWED_CHAT_ID` receives app-initiated notifications and approvals,
   supporting commands and free conversation.
 
 ### Job Sources (Brazil + Abroad)

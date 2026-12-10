@@ -32,7 +32,8 @@ professional summary is hard-coded. Everything relevant is discovered from
   - Honest heuristic fallback if LLM extraction is unavailable; personalized
     applications are **not** fabricated when no LLM is configured.
 - **Telegram** (`grammy`)
-  - Only `ALLOWED_CHAT_ID` can interact.
+  - Incoming messages are accepted from any chat; `ALLOWED_CHAT_ID` receives
+    app-initiated notifications and approval requests.
   - Commands: `/start`, `/help`, `/profile`, `/refresh`, `/search`, `/jobs`,
     `/daily`, `/status`, `/stats`, `/prune`.
   - Free conversation and natural-language job search.
@@ -513,11 +514,12 @@ your provider. `SMTP_FROM` falls back to `SMTP_USER`. With `SMTP_AUTH=false`,
 ## Telegram
 
 1. Create a bot with BotFather; copy `TELEGRAM_BOT_TOKEN`.
-2. Find your numeric chat id. Options: message your bot and inspect logs for
-   unauthorized chat id, or use a trusted chat-id bot. Group ids can be
-   negative.
-3. Set `ALLOWED_CHAT_ID`. Only this chat can run commands, receive
-   notifications, and answer approvals.
+2. Find the numeric chat id that should receive app-initiated notifications and
+   approval requests. Options: use a trusted chat-id bot, query Telegram Bot API
+   `getUpdates`, or temporarily log `ctx.chat.id`. Group ids can be negative.
+3. Set `ALLOWED_CHAT_ID`. Incoming messages are not restricted; this chat
+   receives notifications/approvals. Command responses are sent to the chat
+   where each command was sent.
 4. `REQUIRE_TELEGRAM_APPROVAL=false`: matching jobs with public contact email
    are sent automatically after SQS processing.
    `REQUIRE_TELEGRAM_APPROVAL=true`: each email waits for **✅ Aprovar e

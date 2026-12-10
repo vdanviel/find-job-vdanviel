@@ -39,10 +39,10 @@ export function startTelegramBot(
 ): Bot | null {
   services = telegramServices;
   const token = env.TELEGRAM_BOT_TOKEN;
-  const allowedChatId = env.ALLOWED_CHAT_ID;
-  if (!token || !allowedChatId) {
+  const notificationChatId = env.ALLOWED_CHAT_ID;
+  if (!token || !notificationChatId) {
     console.warn(
-      "Telegram disabled: TELEGRAM_BOT_TOKEN and ALLOWED_CHAT_ID are required.",
+      "Telegram disabled: TELEGRAM_BOT_TOKEN and ALLOWED_CHAT_ID (notification chat) are required.",
     );
     return null;
   }
@@ -53,7 +53,7 @@ export function startTelegramBot(
   void bot.start({
     onStart: (botInfo) =>
       console.info(
-        `Telegram bot @${botInfo.username} started; restricted to chat ${allowedChatId}.`,
+        `Telegram bot @${botInfo.username} started; notifications to chat ${notificationChatId}; incoming chats not restricted.`,
       ),
   }).catch((error) => {
     botStarted = false;
@@ -127,19 +127,6 @@ export async function requestTelegramApproval(
 }
 
 function registerHandlers(telegram: Bot): void {
-  telegram.use(async (ctx, next) => {
-    if (!isAllowedChat(ctx)) {
-      const chatId = ctx.chat?.id;
-      console.warn(
-        `Ignoring Telegram message from unauthorized chat id: ${
-          chatId ?? "unknown"
-        }`,
-      );
-      return;
-    }
-    await next();
-  });
-
   telegram.command("start", async (ctx) => {
     await replyLong(
       ctx,
@@ -515,13 +502,6 @@ function splitTelegramMessage(text: string, maxLength = 3_800): string[] {
   }
   if (remaining) chunks.push(remaining);
   return chunks;
-}
-
-function isAllowedChat(ctx: Context): boolean {
-  const allowed = env.ALLOWED_CHAT_ID;
-  if (!allowed) return false;
-  const chatId = ctx.chat?.id;
-  return chatId !== undefined && String(chatId) === String(allowed).trim();
 }
 
 function telegramChatId(): number | string | null {

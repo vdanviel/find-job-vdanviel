@@ -105,7 +105,8 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 
 ### 5. Telegram Bot (grammy)
 
-- **Single authorized chat**: `ALLOWED_CHAT_ID` only
+- **Incoming chats**: not restricted
+- **Notification destination**: `ALLOWED_CHAT_ID`
 - **Commands**: `/start`, `/help`, `/profile`, `/refresh`, `/search`, `/jobs`,
   `/daily`, `/status`, `/stats`, `/prune`
 - **Free conversation**: Natural language job search
