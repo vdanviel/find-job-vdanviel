@@ -1,5 +1,9 @@
 import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert";
-import { closeDatabase, initDatabase } from "../../src/db/database.ts";
+import {
+  closeDatabase,
+  hasSeenJob,
+  initDatabase,
+} from "../../src/db/database.ts";
 import {
   evaluateJobAdherence,
   generateCoverLetter,
@@ -358,6 +362,31 @@ function fakeLlm(matchScore: number, shouldApply: boolean): LLMProvider {
   };
 }
 
+function fakeLlmSequence(
+  evaluations: Array<{ matchScore: number; shouldApply: boolean }>,
+): LLMProvider {
+  let index = 0;
+  return {
+    chatCompletion: () => Promise.resolve("letter body"),
+    generateStructuredJSON: <T>() => {
+      const evaluation = evaluations[index++] ??
+        evaluations[evaluations.length - 1] ??
+        { matchScore: 0, shouldApply: false };
+      return Promise.resolve({
+        matchScore: evaluation.matchScore,
+        shouldApply: evaluation.shouldApply,
+        matchReasons: ["Matches"],
+        concerns: [],
+        missingRequirements: [],
+        seniorityMatch: true,
+        locationMatch: true,
+        jobLanguage: "en",
+        coverLetterLanguage: "English",
+      } as T);
+    },
+  };
+}
+
 function fakeProfileExtractor(): ProfileExtractor {
   return {
     reload: () => Promise.resolve(testProfile),
@@ -425,9 +454,10 @@ Deno.test("runDailyRoutine queues matched job with contact to SQS", async () => 
   }
 });
 
-// Objective: a low-match job is never queued (and must not need contact
-// enrichment/network fetch to be skipped).
-Deno.test("runDailyRoutine does not queue low-match job", async () => {
+// Objective: the daily routine has no score gate -- even a low-match job
+// (score 10 < MIN_MATCH_SCORE=70, shouldApply=false) queues when it has a
+// public contact email.
+Deno.test("runDailyRoutine queues low-match job with contact", async () => {
   // Arrange
   closeDatabase();
   await initDatabase(":memory:");
@@ -436,11 +466,11 @@ Deno.test("runDailyRoutine does not queue low-match job", async () => {
   Deno.env.set("MIN_MATCH_SCORE", "70");
   Deno.env.set("MAX_JOBS_PER_RUN", "50");
   const sent: JobApplicationMessage[] = [];
-  const unreachableJob: JobPosting = {
+  const lowMatchJob: JobPosting = {
     ...fakeJob(2),
-    contactEmails: [],
-    contactEmail: undefined,
-    url: "http://127.0.0.1:9/jobs/2",
+    // hr@kitchenco.com: example.com is a blocked domain in contactExtractor.
+    contactEmails: ["hr@kitchenco.com"],
+    contactEmail: "hr@kitchenco.com",
   };
 
   try {
@@ -448,16 +478,237 @@ Deno.test("runDailyRoutine does not queue low-match job", async () => {
     const result = await runDailyRoutine({
       profileExtractor: fakeProfileExtractor(),
       llm: fakeLlm(10, false),
-      scraperManager: fakeScraperManager([unreachableJob]),
+      scraperManager: fakeScraperManager([lowMatchJob]),
       sqs: fakeSqs(sent),
       notify: () => Promise.resolve(),
     });
 
     // Assert
     assertEquals(result.evaluated, 1);
-    assertEquals(result.skippedLowMatch, 1);
+    assertEquals(result.matched, 1);
+    assertEquals(result.skippedNoContact, 0);
+    assertEquals(result.queued, 1);
+    assertEquals(sent.length, 1);
+    assertEquals(sent[0]?.matchScore, 10);
+  } finally {
+    if (previousMin === undefined) Deno.env.delete("MIN_MATCH_SCORE");
+    else Deno.env.set("MIN_MATCH_SCORE", previousMin);
+    if (previousMax === undefined) Deno.env.delete("MAX_JOBS_PER_RUN");
+    else Deno.env.set("MAX_JOBS_PER_RUN", previousMax);
+    closeDatabase();
+  }
+});
+
+// Objective: with no score gate in the daily routine, jobs at and below
+// MIN_MATCH_SCORE=10 both queue when they have a contact email, regardless
+// of the LLM's shouldApply advice; the score is still recorded.
+Deno.test("runDailyRoutine queues scores 10 and 9 with contact at MIN_MATCH_SCORE=10", async () => {
+  // Arrange
+  closeDatabase();
+  await initDatabase(":memory:");
+  const previousMin = Deno.env.get("MIN_MATCH_SCORE");
+  const previousMax = Deno.env.get("MAX_JOBS_PER_RUN");
+  Deno.env.set("MIN_MATCH_SCORE", "10");
+  Deno.env.set("MAX_JOBS_PER_RUN", "50");
+  const sent: JobApplicationMessage[] = [];
+  // hr@kitchenco.com: example.com is a blocked domain in contactExtractor.
+  const atThreshold: JobPosting = {
+    ...fakeJob(10),
+    contactEmails: ["hr@kitchenco.com"],
+    contactEmail: "hr@kitchenco.com",
+  };
+  const belowThreshold: JobPosting = {
+    ...fakeJob(11),
+    contactEmails: ["hr@kitchenco.com"],
+    contactEmail: "hr@kitchenco.com",
+  };
+
+  try {
+    // Act
+    const result = await runDailyRoutine({
+      profileExtractor: fakeProfileExtractor(),
+      llm: fakeLlmSequence([
+        { matchScore: 10, shouldApply: false },
+        { matchScore: 9, shouldApply: true },
+      ]),
+      scraperManager: fakeScraperManager([atThreshold, belowThreshold]),
+      sqs: fakeSqs(sent),
+      notify: () => Promise.resolve(),
+    });
+
+    // Assert
+    assertEquals(result.evaluated, 2);
+    assertEquals(result.matched, 2);
+    assertEquals(result.queued, 2);
+    assertEquals(result.skippedNoContact, 0);
+    assertEquals(sent.length, 2);
+    assertEquals(sent[0]?.contactEmail, "hr@kitchenco.com");
+    assertEquals(sent[0]?.matchScore, 10);
+    assertEquals(sent[1]?.matchScore, 9);
+  } finally {
+    if (previousMin === undefined) Deno.env.delete("MIN_MATCH_SCORE");
+    else Deno.env.set("MIN_MATCH_SCORE", previousMin);
+    if (previousMax === undefined) Deno.env.delete("MAX_JOBS_PER_RUN");
+    else Deno.env.set("MAX_JOBS_PER_RUN", previousMax);
+    closeDatabase();
+  }
+});
+
+// Objective: a job (even with a high score) without a public contact email
+// is counted only as skippedNoContact -- never matched, never queued to
+// SQS -- the "Sem email público: 6 | SQS: 0" shape seen in production.
+Deno.test("runDailyRoutine counts job without contact as skippedNoContact", async () => {
+  // Arrange
+  closeDatabase();
+  await initDatabase(":memory:");
+  const previousMin = Deno.env.get("MIN_MATCH_SCORE");
+  const previousMax = Deno.env.get("MAX_JOBS_PER_RUN");
+  Deno.env.set("MIN_MATCH_SCORE", "10");
+  Deno.env.set("MAX_JOBS_PER_RUN", "50");
+  const sent: JobApplicationMessage[] = [];
+  const notifications: string[] = [];
+  const noContactJob: JobPosting = {
+    ...fakeJob(20),
+    contactEmails: [],
+    contactEmail: undefined,
+    description: "Backend role, apply on our careers page.",
+    // Unreachable URL: contact enrichment must fail fast, not hit network.
+    url: "http://127.0.0.1:9/jobs/20",
+  };
+
+  try {
+    // Act
+    const result = await runDailyRoutine({
+      profileExtractor: fakeProfileExtractor(),
+      llm: fakeLlm(90, true),
+      scraperManager: fakeScraperManager([noContactJob]),
+      sqs: fakeSqs(sent),
+      notify: (text) => {
+        notifications.push(text);
+        return Promise.resolve();
+      },
+    });
+
+    // Assert
+    assertEquals(result.evaluated, 1);
+    assertEquals(result.matched, 0);
+    assertEquals(result.matchingJobs.length, 0);
+    assertEquals(result.skippedNoContact, 1);
     assertEquals(result.queued, 0);
     assertEquals(sent.length, 0);
+    assert(
+      notifications.some((text) => text.includes("Sem email público: 1")),
+    );
+  } finally {
+    if (previousMin === undefined) Deno.env.delete("MIN_MATCH_SCORE");
+    else Deno.env.set("MIN_MATCH_SCORE", previousMin);
+    if (previousMax === undefined) Deno.env.delete("MAX_JOBS_PER_RUN");
+    else Deno.env.set("MAX_JOBS_PER_RUN", previousMax);
+    closeDatabase();
+  }
+});
+
+// Objective: runDailyRoutine scrapes up to MAX_JOBS_PER_RUN * 3 jobs but
+// evaluates at most MAX_JOBS_PER_RUN unseen jobs (150 scraped -> 50 evaluated
+// at the defaults); jobs past the cap are not recorded as seen. With no
+// score gate, all 50 evaluated jobs (each with a contact email) queue.
+Deno.test("runDailyRoutine evaluates at most MAX_JOBS_PER_RUN of 150 scraped jobs", async () => {
+  // Arrange
+  closeDatabase();
+  await initDatabase(":memory:");
+  const previousMin = Deno.env.get("MIN_MATCH_SCORE");
+  const previousMax = Deno.env.get("MAX_JOBS_PER_RUN");
+  Deno.env.set("MIN_MATCH_SCORE", "10");
+  Deno.env.set("MAX_JOBS_PER_RUN", "50");
+  const sent: JobApplicationMessage[] = [];
+  const jobs: JobPosting[] = Array.from({ length: 150 }, (_, index) => ({
+    ...fakeJob(index + 1),
+    contactEmails: ["hr@kitchenco.com"],
+    contactEmail: "hr@kitchenco.com",
+  }));
+
+  try {
+    // Act -- score 5 is below MIN_MATCH_SCORE for every job, but there is
+    // no score gate; each job's contact email is already in its metadata,
+    // so enrichment needs no network fetch and every evaluated job queues.
+    const result = await runDailyRoutine({
+      profileExtractor: fakeProfileExtractor(),
+      llm: fakeLlm(5, true),
+      scraperManager: fakeScraperManager(jobs),
+      sqs: fakeSqs(sent),
+      notify: () => Promise.resolve(),
+    });
+
+    // Assert
+    assertEquals(result.scraped, 150);
+    assertEquals(result.newJobs, 150);
+    assertEquals(result.alreadySeen, 0);
+    assertEquals(result.evaluated, 50);
+    assertEquals(result.skippedNoContact, 0);
+    assertEquals(result.matched, 50);
+    assertEquals(result.queued, 50);
+    assertEquals(sent.length, 50);
+    assertEquals(hasSeenJob("fake-job-1"), true);
+    assertEquals(hasSeenJob("fake-job-50"), true);
+    assertEquals(hasSeenJob("fake-job-51"), false);
+    assertEquals(hasSeenJob("fake-job-150"), false);
+  } finally {
+    if (previousMin === undefined) Deno.env.delete("MIN_MATCH_SCORE");
+    else Deno.env.set("MIN_MATCH_SCORE", previousMin);
+    if (previousMax === undefined) Deno.env.delete("MAX_JOBS_PER_RUN");
+    else Deno.env.set("MAX_JOBS_PER_RUN", previousMax);
+    closeDatabase();
+  }
+});
+
+// Objective: with no LLM, there is no score gate either -- every evaluated
+// job goes through the contact check. Neither job here has a usable contact
+// (one has none and its page is unreachable; the other's hr@example.com is
+// a blocked domain), so both end skipped_no_contact and never reach the
+// cover-letter step that would require an LLM.
+Deno.test("runDailyRoutine heuristic fallback skips jobs without contact regardless of score", async () => {
+  // Arrange
+  closeDatabase();
+  await initDatabase(":memory:");
+  const previousMin = Deno.env.get("MIN_MATCH_SCORE");
+  const previousMax = Deno.env.get("MAX_JOBS_PER_RUN");
+  Deno.env.set("MIN_MATCH_SCORE", "10");
+  Deno.env.set("MAX_JOBS_PER_RUN", "50");
+  const sent: JobApplicationMessage[] = [];
+  const matchingJob: JobPosting = {
+    ...fakeJob(30),
+    title: "Backend Developer",
+    description:
+      "Backend role with TypeScript and Node, English communication.",
+    contactEmails: [],
+    contactEmail: undefined,
+    url: "http://127.0.0.1:9/jobs/30",
+  };
+  const unrelatedJob: JobPosting = {
+    ...fakeJob(31),
+    url: "http://127.0.0.1:9/jobs/31",
+  };
+
+  try {
+    // Act
+    const result = await runDailyRoutine({
+      profileExtractor: fakeProfileExtractor(),
+      llm: null,
+      scraperManager: fakeScraperManager([matchingJob, unrelatedJob]),
+      sqs: fakeSqs(sent),
+      notify: () => Promise.resolve(),
+    });
+
+    // Assert
+    assertEquals(result.evaluated, 2);
+    assertEquals(result.matched, 0);
+    assertEquals(result.matchingJobs.length, 0);
+    assertEquals(result.skippedNoContact, 2);
+    assertEquals(result.queued, 0);
+    assertEquals(result.failed, 0);
+    assertEquals(sent.length, 0);
+    assertEquals(hasSeenJob("fake-job-30"), true);
+    assertEquals(hasSeenJob("fake-job-31"), true);
   } finally {
     if (previousMin === undefined) Deno.env.delete("MIN_MATCH_SCORE");
     else Deno.env.set("MIN_MATCH_SCORE", previousMin);

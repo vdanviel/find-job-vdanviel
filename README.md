@@ -73,7 +73,9 @@ matching the job: `data/cv/CV_PTBR.pdf` for Portuguese-language jobs and
     query.
   - Evaluate match score, reasons, concerns, missing requirements,
     seniority/location fit, and job language.
-  - `MIN_MATCH_SCORE` (default `10`).
+  - No match-score filter: every evaluated job with a public contact email is
+    queued for approval; jobs without one are skipped. `MIN_MATCH_SCORE` still
+    gates `/search`.
   - Discover public recruitment/HR contact emails in metadata/description/detail
     pages.
   - Generate a personalized cover letter **in the language of the job opening**;
@@ -576,15 +578,15 @@ your provider. `SMTP_FROM` falls back to `SMTP_USER`. With `SMTP_AUTH=false`,
    recorded only before this feature was enabled cannot be recovered
    automatically. With no registered chats, the bot starts normally and
    notifications are skipped until someone sends `/start`.
-4. `REQUIRE_TELEGRAM_APPROVAL=false`: matching jobs with public contact email
-   are sent automatically after SQS processing.
-   `REQUIRE_TELEGRAM_APPROVAL=true`: each email waits for **✅ Aprovar e
-   enviar**, **✏️ Editar** or **❌ Rejeitar**; timeout means no send. **Editar**
-   receives replacement plain-text for `coverLetter`, preserves its formatting,
-   redisplays the full letter, and requires a new explicit approval. Only the
-   body is editable; subject, recipient, job, language and attachment are
-   unchanged. The actual edited body is sent and recorded. The approval timeout
-   is not reset while editing. `APPROVAL_TIMEOUT_MINUTES=60`.
+4. `REQUIRE_TELEGRAM_APPROVAL=false`: jobs with a public contact email are sent
+   automatically after SQS processing. `REQUIRE_TELEGRAM_APPROVAL=true`: each
+   email waits for **✅ Aprovar e enviar**, **✏️ Editar** or **❌ Rejeitar**;
+   timeout means no send. **Editar** receives replacement plain-text for
+   `coverLetter`, preserves its formatting, redisplays the full letter, and
+   requires a new explicit approval. Only the body is editable; subject,
+   recipient, job, language and attachment are unchanged. The actual edited body
+   is sent and recorded. The approval timeout is not reset while editing.
+   `APPROVAL_TIMEOUT_MINUTES=60`.
 5. Commands are registered in `src/bot/telegram.ts`; no webhook is required. The
    bot uses long polling.
 6. Recommended production setting: `REQUIRE_TELEGRAM_APPROVAL=true` for initial

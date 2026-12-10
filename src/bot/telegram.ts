@@ -1129,10 +1129,9 @@ function formatDailyResult(result: DailyRoutineResult): string {
     `Vagas: ${result.scraped}`,
     `Novas: ${result.newJobs}`,
     `Avaliadas: ${result.evaluated}`,
-    `Compatíveis: ${result.matched}`,
+    `Com email de contato: ${result.matched}`,
     `SQS: ${result.queued}`,
     `Sem contato: ${result.skippedNoContact}`,
-    `Score baixo: ${result.skippedLowMatch}`,
     `Falhas: ${result.failed}`,
     `Antigas removidas: ${result.prunedOldJobs}`,
   ].join("\n");

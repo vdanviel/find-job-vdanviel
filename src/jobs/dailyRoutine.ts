@@ -63,7 +63,6 @@ export interface DailyRoutineResult {
   matched: number;
   queued: number;
   skippedNoContact: number;
-  skippedLowMatch: number;
   failed: number;
   prunedOldJobs: number;
   matchingJobs: ScoredJob[];
@@ -123,7 +122,6 @@ export async function runDailyRoutine(
     await options.profileExtractor.readCvMarkdown();
   const keywords = options.profileExtractor.getSearchKeywords(options.query);
   const maxJobs = Math.max(1, env.MAX_JOBS_PER_RUN);
-  const minMatchScore = Math.max(0, Math.min(100, env.MIN_MATCH_SCORE));
 
   const result: DailyRoutineResult = {
     startedAt,
@@ -137,7 +135,6 @@ export async function runDailyRoutine(
     matched: 0,
     queued: 0,
     skippedNoContact: 0,
-    skippedLowMatch: 0,
     failed: 0,
     prunedOldJobs,
     matchingJobs: [],
@@ -166,7 +163,7 @@ export async function runDailyRoutine(
   result.newJobs = unseenJobs.length;
   const jobsToEvaluate = unseenJobs.slice(0, maxJobs);
   console.info(
-    `[daily] scraped=${result.scraped} new=${result.newJobs} alreadySeen=${result.alreadySeen} evaluating=${jobsToEvaluate.length} minMatchScore=${minMatchScore} approvalRequired=${env.REQUIRE_TELEGRAM_APPROVAL}`,
+    `[daily] scraped=${result.scraped} new=${result.newJobs} alreadySeen=${result.alreadySeen} evaluating=${jobsToEvaluate.length} approvalRequired=${env.REQUIRE_TELEGRAM_APPROVAL}`,
   );
 
   for (const [index, job] of jobsToEvaluate.entries()) {
@@ -181,35 +178,12 @@ export async function runDailyRoutine(
       const scored = { job, evaluation };
       const matchScore = evaluation.matchScore;
 
-      if (matchScore < minMatchScore || !evaluation.shouldApply) {
-        result.skippedLowMatch++;
-        console.info(
-          `[daily] ${
-            index + 1
-          }/${jobsToEvaluate.length} skipped_low_match score=${matchScore} shouldApply=${evaluation.shouldApply} job="${job.title}"`,
-        );
-        recordSeenJob({
-          id: job.id,
-          source: job.source,
-          sourceId: job.sourceId,
-          title: job.title,
-          company: job.company,
-          url: job.url,
-          contactEmail: job.contactEmail,
-          matchScore,
-          status: "skipped_low_match",
-          payload: scored,
-        });
-        continue;
-      }
-
-      result.matched++;
-      result.matchingJobs.push(scored);
-
-      // Only now (matched) is it worth fetching the job page looking for a
-      // public contact email. Enriching before evaluation wasted up to ~20s
-      // per low-match job and delayed the first queued application (and
-      // therefore the first Telegram approval prompt) by many minutes.
+      // No match-score gate in the daily routine: every evaluated job is a
+      // candidate and the only hard requirement is a public contact email,
+      // so enrichment (including fetching the job page when no email is
+      // already in the posting metadata/description) runs for every job.
+      // The score is still computed for the approval prompt and cover
+      // letter, and MIN_MATCH_SCORE still gates /search.
       await enrichContactEmails(job);
       const contactEmail = chooseContactEmail(job);
       if (!contactEmail) {
@@ -217,7 +191,7 @@ export async function runDailyRoutine(
         console.info(
           `[daily] ${
             index + 1
-          }/${jobsToEvaluate.length} matched_no_contact score=${matchScore} job="${job.title}" source=${job.source}`,
+          }/${jobsToEvaluate.length} skipped_no_contact score=${matchScore} job="${job.title}" source=${job.source}`,
         );
         recordSeenJob({
           id: job.id,
@@ -227,11 +201,14 @@ export async function runDailyRoutine(
           company: job.company,
           url: job.url,
           matchScore,
-          status: "matched_no_contact",
+          status: "skipped_no_contact",
           payload: scored,
         });
         continue;
       }
+
+      result.matched++;
+      result.matchingJobs.push(scored);
 
       if (!options.llm) {
         throw new Error(
@@ -732,10 +709,9 @@ function formatDailySummary(result: DailyRoutineResult): string {
     `Novas: ${result.newJobs}`,
     `Já vistas: ${result.alreadySeen}`,
     `Avaliadas: ${result.evaluated}`,
-    `Compatíveis: ${result.matched}`,
+    `Com email de contato: ${result.matched}`,
     `Enviadas para SQS: ${result.queued}`,
-    `Compatíveis sem email público: ${result.skippedNoContact}`,
-    `Score baixo: ${result.skippedLowMatch}`,
+    `Sem email público: ${result.skippedNoContact}`,
     `Falhas: ${result.failed}`,
     `Vagas antigas removidas: ${result.prunedOldJobs}`,
     result.keywords.length
