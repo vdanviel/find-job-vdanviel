@@ -43,12 +43,14 @@ services:
       - ./data:/app/data
       # SQLite history, profile cache and sent-email idempotency.
       - app_db:/app/db
-      # Optional local development mount. Remove if you use EC2 instance role/IMDSv2
-      # or any other part of the AWS Default Credential Provider Chain.
+      # Optional local/shared credentials. Remove if you use IAM user keys in
+      # `.env`, EC2/Lightsail instance role + IMDSv2, or another SDK chain source.
       - ${HOME}/.aws:/root/.aws:ro
-    # No AWS credentials are passed explicitly. In production use an EC2 instance
-    # role; AWS SDK v3 will use IMDSv2 transparently. Do not set AWS_ACCESS_KEY_ID
-    # or AWS_SECRET_ACCESS_KEY unless you intentionally use environment credentials.
+    # AWS SDK v3 uses its Default Credential Provider Chain; app code reads no
+    # AWS credentials itself. Provide ONE source intentionally, e.g.:
+    #   AWS_ACCESS_KEY_ID + AWS_SECRET_ACCESS_KEY (+ optional AWS_SESSION_TOKEN)
+    # in `.env`/environment, `.aws` shared credentials, instance role + IMDSv2,
+    # or AWS_PROFILE / SSO / web identity. Explicit env keys take precedence.
 
 volumes:
   app_db:

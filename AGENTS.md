@@ -18,7 +18,7 @@ discovered from `data/cv.md` and job openings.
 ```
 src/
 ├── main.ts                          # Startup, watcher, SQS, Telegram, cron, shutdown
-├── config/env.ts                    # Env loading/defaults; NO AWS credentials
+├── config/env.ts                    # Env loading/defaults; no app-level AWS credentials
 ├── db/database.ts                   # SQLite schema + helpers + retention (WAL mode)
 ├── bot/telegram.ts                  # Grammy bot + commands + natural language + approvals
 ├── jobs/dailyRoutine.ts             # Search/scoring/contact/cover-letter/SQS + matching
@@ -187,8 +187,13 @@ MIN_SEND_DELAY_MS=30000
 MAX_SEND_DELAY_MS=120000
 ```
 
-**AWS Credentials**: NEVER in `.env`. Uses AWS SDK v3 Default Credential
-Provider Chain (env, ~/.aws, SSO, IMDSv2, ECS/EKS, web identity).
+**AWS Credentials**: Uses AWS SDK v3 Default Credential Provider Chain (env vars
+`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`,
+`AWS_PROFILE`, `~/.aws`, SSO, IMDSv2, ECS/EKS, web identity). Optional
+`AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` may be set in `.env` / environment
+(e.g. Lightsail IAM user `find-job-vdanviel-app`); `.env` is gitignored -
+**never commit** real keys. App code does not read, rename, or forward
+credentials. Canonical names are fixed by AWS SDK v3; do not invent aliases.
 
 ---
 
@@ -361,8 +366,10 @@ See `terraform/README.md` for:
   `getInteger`, `getList`
 - **Dotenv loader**: `loadDotEnv()` - loads `.env` without overwriting existing
   process env
-- **No AWS credentials**: Explicitly NOT read here; AWS SDK v3 handles
-  credential chain
+- **No AWS credential reads**: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+  `AWS_SESSION_TOKEN`, `AWS_PROFILE` are NOT read or passed here; AWS SDK v3
+  handles credential chain. `loadDotEnv()` may load them from `.env` into
+  process env for SDK discovery; never log or expose values.
 
 ### Scrapers
 
@@ -474,7 +481,9 @@ migrations if needed.
 5. **Idempotency first** - check `sent_emails` before sending, use
    `INSERT OR IGNORE`
 6. **Explicit permissions** - no `-A` in Deno; only required allow-flags
-7. **AWS credentials via SDK** - never read `AWS_ACCESS_KEY_ID`/`SECRET` in code
+7. **AWS credentials via SDK** - never read `AWS_ACCESS_KEY_ID` /
+   `AWS_SECRET_ACCESS_KEY` in code; optional env/`.env` values are handed to AWS
+   SDK v3 chain, not app-level reads
 8. **SQLite WAL mode** - required for concurrent read/write
 9. **Randomized delays** - respect SMTP provider limits, prevent spam flags
 10. **Structured logging** - use `console.info/warn/error` with contextual
