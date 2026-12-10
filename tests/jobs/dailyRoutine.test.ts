@@ -72,19 +72,19 @@ Deno.test("applies match threshold", () => {
 });
 
 Deno.test("score at the threshold passes regardless of LLM shouldApply", () => {
-  // MIN_MATCH_SCORE=20 configuration: 20 passes even when the LLM advises
+  // MIN_MATCH_SCORE=10 configuration: 10 passes even when the LLM advises
   // against applying; the human decides on Telegram approval.
   const atThreshold = sanitizeEvaluation(
-    { matchScore: 20, shouldApply: false },
+    { matchScore: 10, shouldApply: false },
     fallback,
-    20,
+    10,
   );
   assertEquals(atThreshold.shouldApply, true);
 
   const belowThreshold = sanitizeEvaluation(
-    { matchScore: 19, shouldApply: true },
+    { matchScore: 9, shouldApply: true },
     fallback,
-    20,
+    10,
   );
   assertEquals(belowThreshold.shouldApply, false);
 });

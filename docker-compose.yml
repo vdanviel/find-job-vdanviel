@@ -32,7 +32,7 @@ services:
       OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.1}
       BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-anthropic.claude-3-5-sonnet-20241022-v2:0}
       DAILY_CRON: ${DAILY_CRON:-0 9 * * *}
-      MIN_MATCH_SCORE: ${MIN_MATCH_SCORE:-20}
+      MIN_MATCH_SCORE: ${MIN_MATCH_SCORE:-10}
       MAX_JOBS_PER_RUN: ${MAX_JOBS_PER_RUN:-50}
       DB_PATH: /app/db/find-job-vdanviel.db
       CV_MD_PATH: /app/data/cv.md

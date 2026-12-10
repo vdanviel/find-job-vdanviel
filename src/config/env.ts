@@ -202,7 +202,7 @@ export const env = {
     return getEnv("DAILY_CRON", "0 9 * * *");
   },
   get MIN_MATCH_SCORE() {
-    return getInteger("MIN_MATCH_SCORE", 20);
+    return getInteger("MIN_MATCH_SCORE", 10);
   },
   get MAX_JOBS_PER_RUN() {
     return getInteger("MAX_JOBS_PER_RUN", 50);
