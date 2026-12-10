@@ -148,6 +148,53 @@ Deno.test("rejection or approval timeout does not send or record sent email", as
   }
 });
 
+Deno.test("approval extends SQS visibility beyond the approval timeout", async () => {
+  await database();
+  const previous = Deno.env.get("REQUIRE_TELEGRAM_APPROVAL");
+  const previousTimeout = Deno.env.get("APPROVAL_TIMEOUT_MINUTES");
+  const previousVisibility = Deno.env.get("SQS_VISIBILITY_TIMEOUT");
+  Deno.env.set("REQUIRE_TELEGRAM_APPROVAL", "true");
+  Deno.env.set("APPROVAL_TIMEOUT_MINUTES", "60");
+  Deno.env.set("SQS_VISIBILITY_TIMEOUT", "600");
+
+  try {
+    const visibilitySeconds: number[] = [];
+    const capturingSqs = {
+      changeMessageVisibility: async (
+        _message: SQSMessage,
+        seconds: number,
+      ) => {
+        visibilitySeconds.push(seconds);
+      },
+    } as unknown as SQSService;
+    const mailer = {
+      sendApplication: async () => ({}),
+    } as unknown as SMTPMailer;
+
+    const outcome = await processSQSMessage(
+      message(application()),
+      capturingSqs,
+      mailer,
+      async (approvalDraft) => approvalDraft,
+    );
+
+    assertEquals(outcome, "delete");
+    // 60 min approval wait + 300s margin must outlive the 600s default
+    // visibility timeout, otherwise the message reappears while waiting.
+    assertEquals(visibilitySeconds, [60 * 60 + 300]);
+  } finally {
+    if (previous === undefined) Deno.env.delete("REQUIRE_TELEGRAM_APPROVAL");
+    else Deno.env.set("REQUIRE_TELEGRAM_APPROVAL", previous);
+    if (previousTimeout === undefined) {
+      Deno.env.delete("APPROVAL_TIMEOUT_MINUTES");
+    } else Deno.env.set("APPROVAL_TIMEOUT_MINUTES", previousTimeout);
+    if (previousVisibility === undefined) {
+      Deno.env.delete("SQS_VISIBILITY_TIMEOUT");
+    } else Deno.env.set("SQS_VISIBILITY_TIMEOUT", previousVisibility);
+    closeDatabase();
+  }
+});
+
 Deno.test("approval disabled sends original application", async () => {
   await database();
   const previous = Deno.env.get("REQUIRE_TELEGRAM_APPROVAL");

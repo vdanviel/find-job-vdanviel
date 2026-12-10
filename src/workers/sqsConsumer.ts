@@ -123,6 +123,22 @@ export async function processSQSMessage(
     };
 
     if (env.REQUIRE_TELEGRAM_APPROVAL) {
+      // The approval wait (default 60 min) far exceeds the receive
+      // VisibilityTimeout (default 600s). Extend visibility before asking,
+      // otherwise the message reappears in the queue while we are still
+      // waiting and can be reprocessed (duplicate approval prompts).
+      const approvalVisibilitySeconds = Math.max(
+        env.SQS_VISIBILITY_TIMEOUT,
+        Math.max(1, env.APPROVAL_TIMEOUT_MINUTES) * 60 + 300,
+      );
+      await sqs.changeMessageVisibility(message, approvalVisibilitySeconds)
+        .catch((error) =>
+          console.warn(
+            `Failed to extend visibility for approval of ${applicationId}: ${
+              formatError(error)
+            }`,
+          )
+        );
       const approvedApplication = await requestApproval(applicationToSend);
       if (!approvedApplication) {
         recordApplication({
