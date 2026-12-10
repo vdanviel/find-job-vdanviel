@@ -166,25 +166,25 @@ export async function stopTelegramBot(): Promise<void> {
   botId = null;
 }
 
-export async function notifyTelegram(text: string): Promise<void> {
-  await notifyTelegramToAllKnownChats(text);
+export async function notifyTelegram(text: string): Promise<number> {
+  return await notifyTelegramToAllKnownChats(text);
 }
 
 export async function sendTelegramMessage(
   text: string,
   keyboard?: InlineKeyboard,
-): Promise<void> {
-  await notifyTelegramToAllKnownChats(text, keyboard);
+): Promise<number> {
+  return await notifyTelegramToAllKnownChats(text, keyboard);
 }
 
 export async function notifyTelegramToAllKnownChats(
   text: string,
   keyboard?: InlineKeyboard,
-): Promise<void> {
+): Promise<number> {
   const telegram = bot;
   if (!telegram) {
     console.info(`[telegram disabled] ${text.slice(0, 500)}`);
-    return;
+    return 0;
   }
 
   const recipients = knownTelegramChatRecipients();
@@ -195,17 +195,33 @@ export async function notifyTelegramToAllKnownChats(
       );
       announcedNoKnownChats = true;
     }
-    return;
+    return 0;
   }
   announcedNoKnownChats = false;
 
+  if (keyboard) {
+    console.info(
+      `[approval-debug] broadcast attempt recipients=${recipients.length} textLength=${text.length}`,
+    );
+  }
   const results = await Promise.allSettled(
     recipients.map((chatId) =>
       sendTelegramChunksToChat(telegram, chatId, text, keyboard)
     ),
   );
+  let delivered = 0;
   for (let i = 0; i < results.length; i++) {
     const result = results[i];
+    if (result.status === "fulfilled") {
+      delivered++;
+      if (keyboard) {
+        console.info(
+          `[approval-debug] broadcast delivered chat=...${
+            String(recipients[i]).slice(-4)
+          }`,
+        );
+      }
+    }
     if (result.status === "rejected") {
       const reason: unknown = result.reason;
       // grammY errors from direct API calls bypass bot.catch; surface the
@@ -220,6 +236,12 @@ export async function notifyTelegramToAllKnownChats(
       );
     }
   }
+  if (keyboard && delivered === 0) {
+    console.warn(
+      `[approval-debug] broadcast delivered=0 recipients=${recipients.length} — prompt unreachable`,
+    );
+  }
+  return delivered;
 }
 
 async function sendTelegramChunksToChat(
@@ -267,12 +289,16 @@ export async function requestTelegramApproval(
     );
     return null;
   }
-  if (!knownTelegramChatRecipients().length) {
+  const recipients = knownTelegramChatRecipients();
+  if (!recipients.length) {
     console.warn(
       `Telegram approval requested but no known chat for application ${application.id}; send /start to the bot to register a chat.`,
     );
     return null;
   }
+  console.info(
+    `[approval-debug] requestTelegramApproval id=${application.id} recipients=${recipients.length} timeoutMin=${env.APPROVAL_TIMEOUT_MINUTES} job="${application.job.title}"`,
+  );
 
   const token = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
 
@@ -288,13 +314,31 @@ export async function requestTelegramApproval(
   });
 
   try {
-    await sendApprovalPrompt(token, { ...application });
+    const delivered = await sendApprovalPrompt(token, { ...application });
+    console.info(
+      `[approval-debug] approval prompt handed to broadcast token=${token} delivered=${delivered} (per-chat delivery logged as broadcast delivered/failed)`,
+    );
+    if (delivered === 0) {
+      // Nobody received the prompt (e.g. 400 chat not found / 401 token):
+      // waiting for a click would stall the sequential SQS consumer until
+      // the full approval timeout for an unreachable message.
+      console.warn(
+        `[approval-debug] approval prompt token=${token} reached 0 chats; settling immediately as rejected_or_timeout`,
+      );
+      settlePendingApproval(token, null);
+    }
   } catch (error) {
     settlePendingApproval(token, null);
     throw error;
   }
 
-  return await resultPromise;
+  const result = await resultPromise;
+  console.info(
+    `[approval-debug] approval settled token=${token} outcome=${
+      result ? "approved" : "rejected_or_timeout"
+    }`,
+  );
+  return result;
 }
 
 function approvalKeyboard(token: string): InlineKeyboard {
@@ -308,8 +352,8 @@ function approvalKeyboard(token: string): InlineKeyboard {
 async function sendApprovalPrompt(
   token: string,
   application: JobApplicationMessage,
-): Promise<void> {
-  await sendTelegramMessage(
+): Promise<number> {
+  return await sendTelegramMessage(
     formatApplicationForApproval(application),
     approvalKeyboard(token),
   );

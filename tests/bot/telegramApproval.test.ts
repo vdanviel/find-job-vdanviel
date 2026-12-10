@@ -1,5 +1,9 @@
-import { assert, assertStringIncludes } from "jsr:@std/assert";
-import { formatApplicationForApproval } from "../../src/bot/telegram.ts";
+import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert";
+import { InlineKeyboard } from "npm:grammy";
+import {
+  formatApplicationForApproval,
+  sendTelegramMessage,
+} from "../../src/bot/telegram.ts";
 import type { JobApplicationMessage } from "../../src/services/queue/SQSService.ts";
 
 function application(
@@ -53,4 +57,15 @@ Deno.test("approval preview shows the CV variant for the job language", () => {
 
   const english = formatApplicationForApproval(application());
   assertStringIncludes(english, "CV_EN.pdf");
+});
+
+Deno.test("approval broadcast reports 0 deliveries when the bot is not running", async () => {
+  // requestTelegramApproval relies on this count: with 0 deliveries it
+  // settles immediately instead of waiting for a click on a prompt that
+  // never arrived. No bot is started in tests, so delivery must be 0.
+  const delivered = await sendTelegramMessage(
+    "approval prompt",
+    new InlineKeyboard().text("✅ Aprovar e enviar", "approve:debug-token"),
+  );
+  assertEquals(delivered, 0);
 });

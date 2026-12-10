@@ -139,7 +139,18 @@ export async function processSQSMessage(
             }`,
           )
         );
+      console.info(
+        `[approval-debug] consumer requesting approval applicationId=${applicationId} jobId=${application.jobId} timeoutMin=${env.APPROVAL_TIMEOUT_MINUTES}`,
+      );
+      const approvalStartedAt = Date.now();
       const approvedApplication = await requestApproval(applicationToSend);
+      console.info(
+        `[approval-debug] consumer approval ${
+          approvedApplication ? "approved" : "rejected_or_timeout"
+        } applicationId=${applicationId} elapsedMs=${
+          Date.now() - approvalStartedAt
+        }`,
+      );
       if (!approvedApplication) {
         recordApplication({
           id: applicationId,
