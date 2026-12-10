@@ -64,7 +64,7 @@ jobs:
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "${SSM_INSTANCE_ID}" \
             --document-name "AWS-RunShellScript" \
-            --parameters "commands=[\"cd ${APP_DIR} && git pull --ff-only origin main && HOME=/root COMPOSE_BAKE=false docker compose up -d --build --remove-orphans\"]" \
+            --parameters "commands=[\"cd ${APP_DIR} && HOME=/root git pull --ff-only origin main && HOME=/root COMPOSE_BAKE=false docker compose up -d --build --remove-orphans\"]" \
             --query "Command.CommandId" \
             --output text)
           echo "command_id=$COMMAND_ID" >> "$GITHUB_OUTPUT"
