@@ -83,25 +83,39 @@ Terraform (drift is not detected by this module).
 ### SSM Hybrid Activation — Manual Step Required
 
 The `aws_ssm_activation` resource creates an activation code and ID. **The
-activation code is sensitive and is not stored in Terraform state, outputs, or
-user_data.** After `terraform apply`:
+activation code is sensitive and is not stored in outputs or user_data; the AWS
+provider stores it in Terraform state.** Keep state private, encrypted, access
+restricted, and never commit it. After `terraform apply`:
 
-1. Retrieve the activation code from the AWS Console → Systems Manager → Hybrid
-   activations, or via AWS CLI:
+1. Retrieve activation values into local shell variables **without printing the
+   activation code**:
    ```bash
-   aws ssm describe-activations --activation-ids <activation_id_from_output> --query 'ActivationList[0].ActivationCode' --output text
+   ACTIVATION_ID="$(terraform -chdir=terraform output -raw ssm_activation_id)"
+   REGION="$(terraform -chdir=terraform output -raw aws_region)"
+   ACTIVATION_CODE="$(
+     terraform -chdir=terraform state pull \
+       | jq -r '.resources[] | select(.type == "aws_ssm_activation" and .name == "hybrid") | .instances[0].attributes.activation_code'
+   )"
    ```
+   `aws ssm describe-activations` lists activation metadata, not
+   `ActivationCode`; its filter form is
+   `--filters FilterKey=ActivationIds,FilterValues=<activation-id>`.
 2. On the Lightsail instance (via Lightsail browser SSH or console), register
-   with SSM:
+   with SSM. Paste/export the retrieved `ACTIVATION_CODE`, `ACTIVATION_ID`, and
+   `REGION` there, or otherwise deliver them securely; do not print secrets to
+   shared logs:
    ```bash
    sudo amazon-ssm-agent -register -code <ACTIVATION_CODE> -id <ACTIVATION_ID> -region <REGION>
    sudo systemctl restart snap.amazon-ssm-agent.amazon-ssm-agent
    ```
+   If `amazon-ssm-agent` is not on `PATH`, use the snap agent binary, e.g.
+   `sudo /snap/amazon-ssm-agent/current/amazon-ssm-agent -register ...`, or the
+   snap service-specific restart for your Ubuntu image.
 3. Verify in AWS Console → Systems Manager → Fleet Manager → Managed instances.
    The instance will appear as `mi-...` with the name prefix.
 
-**Do not put the activation code in Terraform, tfvars, user_data, outputs, or
-any committed file.**
+**Do not put the activation code in committed files, tfvars, user_data, outputs,
+or shared logs.**
 
 ### GitHub OIDC Setup
 
