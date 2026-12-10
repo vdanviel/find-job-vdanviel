@@ -100,7 +100,7 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
   2. ScraperManager runs all scrapers concurrently (Promise.allSettled)
   3. Normalize + deduplicate jobs (by id, canonical URL, title+company)
   4. For each job: extract contact emails, score match (0-100)
-  5. Filter: MIN_MATCH_SCORE (default 70), MAX_JOBS_PER_RUN (default 50)
+  5. Filter: MIN_MATCH_SCORE (default 20), MAX_JOBS_PER_RUN (default 50)
   6. Generate cover letter in job's language
   7. Publish validated job_application message to SQS
 ```
@@ -216,7 +216,7 @@ OPENROUTER_MODEL=openai/gpt-4o-mini
 AWS_REGION=us-east-1
 AWS_PROFILE=
 DAILY_CRON="0 9 * * *"
-MIN_MATCH_SCORE=70
+MIN_MATCH_SCORE=20
 MAX_JOBS_PER_RUN=50
 MAX_AGE_DAYS=30
 DB_PATH=./db/find-job-vdanviel.db

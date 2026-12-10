@@ -552,8 +552,9 @@ export function sanitizeEvaluation(
   );
   return {
     matchScore,
-    shouldApply: matchScore >= minMatchScore && matchScore > 0 &&
-      (typeof root.shouldApply === "boolean" ? root.shouldApply : true),
+    // MIN_MATCH_SCORE is the single gate: the LLM's shouldApply is advisory
+    // only. A human approves/rejects each queued application on Telegram.
+    shouldApply: matchScore >= minMatchScore && matchScore > 0,
     matchReasons: stringArray(
       root.matchReasons ?? root.reasons ?? fallback.matchReasons,
     ).slice(0, 12),

@@ -55,7 +55,9 @@ Deno.test("sanitizes and clamps LLM evaluation", () => {
     70,
   );
   assertEquals(evaluation.matchScore, 100);
-  assertEquals(evaluation.shouldApply, false);
+  // Threshold is the single gate: clamped score 100 >= 70 passes even
+  // though the LLM said shouldApply=false.
+  assertEquals(evaluation.shouldApply, true);
   assertEquals(evaluation.jobLanguage, "pt");
   assertEquals(evaluation.coverLetterLanguage, "Portuguese");
 });
@@ -67,6 +69,24 @@ Deno.test("applies match threshold", () => {
     70,
   );
   assertEquals(evaluation.shouldApply, false);
+});
+
+Deno.test("score at the threshold passes regardless of LLM shouldApply", () => {
+  // MIN_MATCH_SCORE=20 configuration: 20 passes even when the LLM advises
+  // against applying; the human decides on Telegram approval.
+  const atThreshold = sanitizeEvaluation(
+    { matchScore: 20, shouldApply: false },
+    fallback,
+    20,
+  );
+  assertEquals(atThreshold.shouldApply, true);
+
+  const belowThreshold = sanitizeEvaluation(
+    { matchScore: 19, shouldApply: true },
+    fallback,
+    20,
+  );
+  assertEquals(belowThreshold.shouldApply, false);
 });
 
 Deno.test("infers job language and target language", () => {

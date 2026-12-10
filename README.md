@@ -73,7 +73,7 @@ matching the job: `data/cv/CV_PTBR.pdf` for Portuguese-language jobs and
     query.
   - Evaluate match score, reasons, concerns, missing requirements,
     seniority/location fit, and job language.
-  - `MIN_MATCH_SCORE` (default `70`).
+  - `MIN_MATCH_SCORE` (default `20`).
   - Discover public recruitment/HR contact emails in metadata/description/detail
     pages.
   - Generate a personalized cover letter **in the language of the job opening**;
