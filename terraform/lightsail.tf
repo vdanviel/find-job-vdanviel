@@ -6,7 +6,7 @@ resource "aws_lightsail_instance" "app" {
 
   key_pair_name = var.key_pair_name == "" ? null : var.key_pair_name
 
-  user_data = filebase64("${path.module}/cloud-init.yaml")
+  user_data = file("${path.module}/cloud-init.yaml")
 
   tags = merge(local.common_tags, {
     Name = var.name_prefix
