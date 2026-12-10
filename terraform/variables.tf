@@ -185,7 +185,7 @@ variable "enable_bedrock" {
 variable "bedrock_model_id" {
   description = "Value passed to app BEDROCK_MODEL_ID. Default resource derivation assumes a foundation-model id; set bedrock_resource_arns explicitly for inference profiles."
   type        = string
-  default     = "anthropic.claude-3-5-sonnet-20241022-v2:0"
+  default     = "zai.glm-4.7-flash"
 
   validation {
     condition     = !var.enable_bedrock || length(trimspace(var.bedrock_model_id)) > 0

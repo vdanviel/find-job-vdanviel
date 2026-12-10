@@ -1,0 +1,442 @@
+# AGENTS.md - find-job-vdanviel Project Context
+
+## Project Overview
+
+**find-job-vdanviel** is a white-label, candidate-agnostic job search and application agent built for **Deno 2.x (native TypeScript)**. It automates job discovery, matching, and application via Telegram, AWS SQS, SMTP, and a pluggable LLM factory.
+
+**Key principle**: No candidate name, role, stack, location, language, seniority, email, or professional summary is hard-coded. Everything is discovered from `data/cv.md` and job openings.
+
+---
+
+## Architecture
+
+```
+src/
+├── main.ts                          # Startup, watcher, SQS, Telegram, cron, shutdown
+├── config/env.ts                    # Env loading/defaults; NO AWS credentials
+├── db/database.ts                   # SQLite schema + helpers + retention (WAL mode)
+├── bot/telegram.ts                  # Grammy bot + commands + natural language + approvals
+├── jobs/dailyRoutine.ts             # Search/scoring/contact/cover-letter/SQS + matching
+├── workers/sqsConsumer.ts           # SQS consumer + retry/DLQ + idempotency + status
+├── services/
+│   ├── profile/ProfileExtractor.ts  # CV parsing/profile schema + cache + watcher
+│   ├── llm/
+│   │   ├── LLMProvider.ts           # Interface: chatCompletion + generateStructuredJSON
+│   │   ├── LLMFactory.ts            # Factory for 4 providers
+│   │   ├── providers/OpenRouterProvider.ts
+│   │   ├── providers/GroqProvider.ts
+│   │   ├── providers/OllamaProvider.ts
+│   │   └── providers/BedrockProvider.ts
+│   ├── queue/SQSService.ts          # AWS SDK v3 SQS client (no manual credentials)
+│   └── mailer/SMTPMailer.ts         # Nodemailer + idempotency + randomized delays
+└── scrapers/                        # Modular connectors + contact extraction + aggregation
+    ├── types.ts                     # JobPosting, ScraperQuery, Scraper interfaces
+    ├── ScraperManager.ts            # Concurrent scrapers, error isolation, dedup
+    ├── contactExtractor.ts          # Email extraction from descriptions/metadata
+    └── [19+ scraper implementations] # Brazil + international sources
+```
+
+---
+
+## Technology Stack
+
+| Layer | Technology |
+|-------|------------|
+| Runtime | Deno 2.x (native TypeScript, no `node_modules` by default) |
+| Database | SQLite (node:sqlite, WAL mode, busy_timeout=5000) |
+| Queue | AWS SQS (SDK v3, default credential chain, long polling) |
+| Bot | Grammy (Telegram long polling) |
+| Email | Nodemailer (generic SMTP, TLS/STARTTLS auto-detection) |
+| LLM | Pluggable: OpenRouter, Groq, Ollama, Amazon Bedrock |
+| Scheduling | Deno.cron (requires `--unstable-cron`) |
+| Testing | Deno.test (std/assert) |
+| Lint/Format | `deno fmt`, `deno lint`, `deno check` |
+
+---
+
+## Core Concepts
+
+### 1. CV-Driven Profile Extraction
+- **Source**: `data/cv.md` (structured Markdown template)
+- **On startup**: Reads CV, extracts profile via LLM (or heuristic fallback)
+- **Caching**: SQLite cache keyed by SHA-256 of CV content
+- **Watcher**: `Deno.watchFs` monitors CV file changes (debounced 500ms)
+- **No fabrication**: Heuristic fallback only uses facts from CV; never invents experience
+
+### 2. Job Search & Scoring Pipeline
+```
+Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
+  1. Build search keywords from profile + optional user query
+  2. ScraperManager runs all scrapers concurrently (Promise.allSettled)
+  3. Normalize + deduplicate jobs (by id, canonical URL, title+company)
+  4. For each job: extract contact emails, score match (0-100)
+  5. Filter: MIN_MATCH_SCORE (default 70), MAX_JOBS_PER_RUN (default 50)
+  6. Generate cover letter in job's language
+  7. Publish validated job_application message to SQS
+```
+
+### 3. SQS Producer + Consumer
+- **Producer** (dailyRoutine): Publishes `job_application` messages with full metadata
+- **Consumer** (sqsConsumer): Long polling (WaitTimeSeconds=20), visibility timeout handling
+- **Idempotency**: SQLite `sent_emails` table (unique on job_id + contact_email)
+- **Retry/DLQ**: Max receive count (default 3), explicit DLQ support, ChangeMessageVisibility
+- **FIFO support**: MessageGroupId/MessageDeduplicationId when queue URL ends in `.fifo`
+
+### 4. Email Sending (SMTPMailer)
+- Generic SMTP (any provider), TLS auto-detection (port 465=SSL, 587=STARTTLS)
+- Daily cap: `MAX_EMAILS_PER_DAY` (default 40)
+- Randomized delays: `MIN_SEND_DELAY_MS` (30s) to `MAX_SEND_DELAY_MS` (120s)
+- Attaches `data/cv.pdf` if present
+- Telegram notifications for sent/failed/duplicate/skipped
+
+### 5. Telegram Bot (grammy)
+- **Single authorized chat**: `ALLOWED_CHAT_ID` only
+- **Commands**: `/start`, `/help`, `/profile`, `/refresh`, `/search`, `/jobs`, `/daily`, `/status`, `/stats`, `/prune`
+- **Free conversation**: Natural language job search
+- **Approval flow**: `REQUIRE_TELEGRAM_APPROVAL=true` → inline buttons ✅/❌ per message
+- **Notifications**: Queued/sent/failed/duplicate/skipped, daily summary, CV updates
+
+---
+
+## Scrapers (19 sources)
+
+### Brazil
+| Scraper | Source | Config |
+|---------|--------|--------|
+| Gupy | gupy | Public API |
+| Inhire | inhire | Public API |
+| Solides | solides | `FEEDZ_COMPANIES` slugs/URLs |
+| Kenoby | kenoby | `KENOBY_COMPANIES` slugs/URLs |
+| Feedz | feedz | `FEEDZ_COMPANIES` slugs/URLs |
+| Programathor | programathor | Public board |
+| GeekHunter | geekhunter | Public API |
+| GitHub Brasil | github-brasil | `GITHUB_TOKEN`, `GITHUB_JOB_REPOSITORIES` |
+| InfoJobs BR | infojobs-br | Public |
+| Catho Public | catho-public | Public |
+
+### International / Global Remote
+| Scraper | Source | Config |
+|---------|--------|--------|
+| Remotive | remotive | Public API |
+| Arbeitnow | arbeitnow | Public API |
+| Jobicy | jobicy | Public API |
+| RemoteOK | remoteok | Public API |
+| We Work Remotely | weworkremotely | Public API |
+| Web Search | web-search | `WEB_SEARCH_PROVIDER` (brave/tavily/custom) + API keys |
+
+**ScraperManager**: Runs all concurrently, isolates errors, normalizes fields, extracts contacts, deduplicates.
+
+---
+
+## Environment Variables (Required)
+
+```env
+# Core (required)
+SQS_QUEUE_URL=
+SQS_DLQ_URL=
+TELEGRAM_BOT_TOKEN=
+ALLOWED_CHAT_ID=
+SMTP_HOST=
+SMTP_PORT=465
+SMTP_FROM=
+
+# SMTP Auth (if SMTP_AUTH=true)
+SMTP_USER=
+SMTP_PASS=
+
+# LLM Provider (one of: openrouter, groq, ollama, amazon-bedrock)
+LLM_PROVIDER=openrouter
+OPENROUTER_API_KEY=
+OPENROUTER_MODEL=openai/gpt-4o-mini
+
+# Optional
+AWS_REGION=us-east-1
+AWS_PROFILE=
+DAILY_CRON="0 9 * * *"
+MIN_MATCH_SCORE=70
+MAX_JOBS_PER_RUN=50
+MAX_AGE_DAYS=30
+DB_PATH=./db/find-job-vdanviel.db
+CV_MD_PATH=./data/cv.md
+CV_PDF_PATH=./data/cv.pdf
+REQUIRE_TELEGRAM_APPROVAL=false
+APPROVAL_TIMEOUT_MINUTES=60
+MAX_EMAILS_PER_DAY=40
+MIN_SEND_DELAY_MS=30000
+MAX_SEND_DELAY_MS=120000
+```
+
+**AWS Credentials**: NEVER in `.env`. Uses AWS SDK v3 Default Credential Provider Chain (env, ~/.aws, SSO, IMDSv2, ECS/EKS, web identity).
+
+---
+
+## Data Flow Summary
+
+```
+┌─────────────┐     ┌──────────────┐     ┌─────────────┐
+│  data/cv.md │────▶│ProfileExtractor│───▶│  SQLite     │
+└─────────────┘     │  (LLM/Heuristic)│   │ profile_cache│
+                    └───────┬───────┘     └─────────────┘
+                            │
+                            ▼
+┌─────────────┐     ┌──────────────┐     ┌─────────────┐
+│  Scrapers   │◀───│ ScraperManager │───▶│  JobPosting[]│
+│ (19 sources)│     │ (concurrent)   │     │ (normalized) │
+└─────────────┘     └──────────────┘     └──────┬──────┘
+                                                 │
+                            ┌────────────────────┘
+                            ▼
+                    ┌───────────────┐
+                    │ dailyRoutine  │
+                    │ - match score │
+                    │ - contact ext │
+                    │ - cover letter│
+                    └───────┬───────┘
+                            │
+                            ▼
+                    ┌───────────────┐
+                    │   AWS SQS     │
+                    │ (job_application)│
+                    └───────┬───────┘
+                            │
+                            ▼
+                    ┌───────────────┐
+                    │ sqsConsumer   │
+                    │ - SMTP send   │
+                    │ - idempotency │
+                    │ - retry/DLQ   │
+                    └───────┬───────┘
+                            │
+                            ▼
+                    ┌───────────────┐
+                    │  Telegram     │
+                    │ notifications │
+                    └───────────────┘
+```
+
+---
+
+## Development Commands
+
+```bash
+# Setup
+cp .env.example .env
+# Edit .env, data/cv.md, add data/cv.pdf
+mkdir -p data db
+
+# Verify Deno 2.x
+deno --version
+
+# Development (watch mode)
+deno task dev
+
+# Production
+deno task start
+
+# Validation
+deno fmt
+deno check src/main.ts
+deno test --allow-read --allow-write --allow-env --allow-net --allow-ffi --allow-sys tests/
+deno lint
+docker compose config
+```
+
+**Deno permissions**: Explicit `--allow-read`, `--allow-write`, `--allow-env`, `--allow-net`, `--allow-ffi`, `--allow-sys`, `--unstable-cron`. No `-A`.
+
+---
+
+## Testing
+
+```bash
+# All tests
+deno test --allow-read --allow-write --allow-env --allow-net --allow-ffi --allow-sys tests/
+
+# Specific test file
+deno test --allow-read --allow-write --allow-env --allow-net --allow-ffi --allow-sys tests/db/database.test.ts
+```
+
+**Test patterns**:
+- Uses `Deno.test` with `jsr:@std/assert`
+- In-memory SQLite (`:memory:`) for isolation
+- Tests: schema, seen-job pruning, profile cache, contact extraction, RSS parsing, ScraperManager, daily routine, mailers, queue, profile extractor, LLM JSON
+
+---
+
+## Docker / Production
+
+```bash
+docker compose build
+docker compose up -d
+docker compose logs -f
+
+# Stop (keep DB volume)
+docker compose down
+
+# Stop + destroy DB (destructive!)
+docker compose down -v
+```
+
+**Dockerfile**: `denoland/deno:2`, caches `src`, creates `/app/data` + `/app/db`, runs `deno task start`.
+**Volumes**: `./data:/app/data`, `app_db:/app/db`, optional `${HOME}/.aws:/root/.aws:ro`
+**Security**: No secrets in image/compose; `.env` supplies runtime values.
+
+---
+
+## Terraform / AWS Production (Lightsail)
+
+See `terraform/README.md` for:
+- Lightsail instance + Docker Compose + SSM hybrid
+- GitHub Actions deploy (OIDC + SSM)
+- Least-privilege IAM (SQS + optional Bedrock)
+- SQS + DLQ creation
+- SSM hybrid activation (one-time manual step)
+
+**Key differences from EC2**:
+- Lightsail (simpler networking, fixed pricing)
+- No inbound ports after setup (SSM only)
+- IAM user for app credentials (no instance profile)
+- GitHub OIDC + SSM deploy on push to main
+
+---
+
+## Code Patterns & Conventions
+
+### TypeScript
+- **Strict mode**: `"strict": true` in deno.json
+- **Imports**: Full `.ts` extensions, JSR/npm specifiers (`jsr:@std/assert`, `npm:nodemailer`)
+- **Error handling**: `try/catch` with `formatError(error)` helper (returns `error.message` or `String(error)`)
+- **Async**: `async/await` throughout, `Promise.allSettled` for concurrent scrapers
+- **Types**: Interfaces for public APIs, `type` for unions/aliases
+
+### Database
+- **Singleton pattern**: `let db: DatabaseSync | null = null` with `initDatabase()` / `getDb()` / `closeDatabase()`
+- **WAL mode**: `PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;`
+- **Prepared statements**: `db.prepare(sql).run(...)` / `.get(...)` / `.all(...)`
+- **Upserts**: `ON CONFLICT DO UPDATE SET`
+- **Indexes**: On `viewed_at`, `source`, `status`, `contact_email`, `sent_at`, `job_id`
+
+### Environment Config (`src/config/env.ts`)
+- **Getter pattern**: `get env.VAR()` computes on access (reactive to env changes)
+- **Helpers**: `getEnv`, `requireEnv`, `getBoolean`, `getOptionalBoolean`, `getInteger`, `getList`
+- **Dotenv loader**: `loadDotEnv()` - loads `.env` without overwriting existing process env
+- **No AWS credentials**: Explicitly NOT read here; AWS SDK v3 handles credential chain
+
+### Scrapers
+- **Interface**: `Scraper { name, source, search(query): Promise<JobPosting[]> }`
+- **Factory**: `createDefaultScrapers()` returns array of 19 scrapers
+- **Error isolation**: `Promise.allSettled` - one scraper failure doesn't stop others
+- **Normalization**: `normalizeAndDedupeJobs()` - by id, canonical URL, title+company
+- **Contact extraction**: `extractContactEmails()` - filters noreply, support, admin, etc.
+
+### LLM Providers
+- **Interface**: `LLMProvider { chatCompletion, generateStructuredJSON }`
+- **Factory**: `LLMFactory.create(provider)` - switches on `LLM_PROVIDER`
+- **Structured output**: JSON schema validation via `generateStructuredJSON<T>(schema)`
+- **Temperature**: 0 for deterministic extraction (profile, cover letter, scoring)
+
+---
+
+## Key Files to Understand
+
+| File | Purpose |
+|------|---------|
+| `src/main.ts` | Application entry, wiring, cron jobs, shutdown |
+| `src/config/env.ts` | All environment configuration |
+| `src/db/database.ts` | SQLite schema, helpers, retention |
+| `src/services/profile/ProfileExtractor.ts` | CV parsing, LLM/heuristic extraction, caching, watcher |
+| `src/jobs/dailyRoutine.ts` | Core search/scoring/cover-letter/SQS pipeline |
+| `src/workers/sqsConsumer.ts` | SQS consumer, retry, DLQ, idempotency |
+| `src/services/queue/SQSService.ts` | SQS client wrapper |
+| `src/services/mailer/SMTPMailer.ts` | SMTP sending with delays, caps, idempotency |
+| `src/bot/telegram.ts` | Telegram bot, commands, approvals |
+| `src/scrapers/ScraperManager.ts` | Scraper orchestration, normalization, dedup |
+| `src/scrapers/types.ts` | Core types: JobPosting, ScraperQuery, Scraper |
+
+---
+
+## Security & Privacy Notes
+
+- **Secrets**: Only in environment/secret manager, never in SQLite/logs/commits
+- **AWS**: No manual credentials; default credential chain only
+- **CV data**: `data/cv.md` (source) + `data/cv.pdf` (attachment) - user-controlled
+- **Database**: Contains profile summary, job descriptions, contacts, generated letters - protect backups/disk encryption
+- **Retention**: `seen_jobs` older than 1 month pruned; consider retention for `sent_emails`, `applications`, `profile_cache`, SQS DLQ in regulated deployments
+- **Contacts**: Only extracted from public job material; no implied consent - apply jurisdiction spam/privacy laws
+
+---
+
+## Common Tasks
+
+### Add a New Scraper
+1. Create `src/scrapers/newsource.ts` exporting `scrapeNewSource(query: ScraperQuery): Promise<JobPosting[]>`
+2. Implement `Scraper` interface: `{ name, source, search }`
+3. Add to `createDefaultScrapers()` in `ScraperManager.ts`
+4. Add source to `JobSource` union in `types.ts`
+
+### Add a New LLM Provider
+1. Create `src/services/llm/providers/NewProvider.ts` implementing `LLMProvider`
+2. Add case to `LLMFactory.create()` in `LLMFactory.ts`
+3. Add provider name to `LLMProviderName` type in `env.ts`
+4. Add env vars for API key/model in `env.ts`
+
+### Modify Job Scoring
+Edit `src/jobs/dailyRoutine.ts` - look for `calculateMatchScore()` and cover letter generation.
+
+### Change Database Schema
+Edit `schema` constant in `src/db/database.ts` - add columns/tables, create migrations if needed.
+
+---
+
+## Troubleshooting
+
+| Issue | Check |
+|-------|-------|
+| "LLM provider not configured" | Verify `LLM_PROVIDER` + required API key env vars |
+| No jobs found | Check scraper logs; verify `KENOBY_COMPANIES`/`FEEDZ_COMPANIES`/`GITHUB_TOKEN`/`WEB_SEARCH_PROVIDER` |
+| Emails not sending | Check `SMTP_*` vars; `MAX_EMAILS_PER_DAY`; `sent_emails` table for duplicates; SQS consumer logs |
+| Telegram not working | Verify `TELEGRAM_BOT_TOKEN`, `ALLOWED_CHAT_ID`; check bot logs |
+| SQS errors | Verify queue URLs, AWS credentials (default chain), region, IAM permissions |
+| DB locked | Ensure single consumer instance; check WAL mode; `PRAGMA busy_timeout` |
+
+---
+
+## Project-Specific Guidelines for Agents
+
+1. **Never hard-code candidate info** - everything comes from `data/cv.md`
+2. **Never invent facts in LLM prompts** - system prompts explicitly forbid fabrication
+3. **Use heuristic fallback** when LLM unavailable - but mark source as "heuristic"
+4. **Isolate scraper errors** - one bad scraper shouldn't break the pipeline
+5. **Idempotency first** - check `sent_emails` before sending, use `INSERT OR IGNORE`
+6. **Explicit permissions** - no `-A` in Deno; only required allow-flags
+7. **AWS credentials via SDK** - never read `AWS_ACCESS_KEY_ID`/`SECRET` in code
+8. **SQLite WAL mode** - required for concurrent read/write
+9. **Randomized delays** - respect SMTP provider limits, prevent spam flags
+10. **Structured logging** - use `console.info/warn/error` with contextual prefixes (`[scraper:name]`, etc.)
+
+---
+
+## File Structure Reference
+
+```
+find-job-vdanviel/
+├── .env.example                 # Template (no secrets)
+├── .gitignore
+├── AGENTS.md                    # This file
+├── README.md                    # Full documentation
+├── deno.json                    # Tasks, compiler, lint config
+├── deno.lock                    # Dependency lockfile
+├── Dockerfile                   # denoland/deno:2
+├── docker-compose.yml           # Production compose
+├── data/
+│   ├── cv.md                    # CV template (user edits)
+│   └── cv.pdf                   # PDF resume (user provides)
+├── db/
+│   └── find-job-vdanviel.db     # SQLite (gitignored)
+├── src/                         # Source code (see architecture above)
+├── tests/                       # Deno tests
+└── terraform/                   # AWS Lightsail infrastructure
+```
+
+---
+
+*Generated from project analysis. Keep updated as project evolves.*
