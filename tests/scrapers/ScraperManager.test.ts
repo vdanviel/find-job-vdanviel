@@ -2,6 +2,7 @@ import { assert, assertEquals } from "jsr:@std/assert";
 import {
   createDefaultScrapers,
   normalizeAndDedupeJobs,
+  ScraperManager,
 } from "../../src/scrapers/ScraperManager.ts";
 import type { JobPosting } from "../../src/scrapers/types.ts";
 
@@ -61,6 +62,81 @@ Deno.test("createDefaultScrapers excludes removed, keeps conditional", () => {
   assert(sources.includes("lever"));
   assert(sources.includes("ashby"));
   assert(sources.includes("hacker-news"));
+});
+
+Deno.test("search returns jobs from working scrapers when one scraper fails", async () => {
+  // Arrange
+  const manager = new ScraperManager([
+    {
+      name: "broken",
+      source: "test",
+      search: async () => {
+        throw new Error("boom");
+      },
+    },
+    {
+      name: "good",
+      source: "test",
+      search:
+        async () => [job({ id: "good", url: "https://company.com/jobs/good" })],
+    },
+  ]);
+
+  // Act
+  const result = await manager.search({ keywords: [], limit: 10 });
+
+  // Assert
+  assertEquals(result.length, 1);
+  assertEquals(result[0].id, "good");
+});
+
+Deno.test("search returns empty instead of throwing when every scraper fails", async () => {
+  // Arrange
+  const manager = new ScraperManager([
+    {
+      name: "broken",
+      source: "test",
+      search: async () => {
+        throw new Error("boom");
+      },
+    },
+  ]);
+
+  // Act
+  const result = await manager.search({ keywords: [], limit: 10 });
+
+  // Assert
+  assertEquals(result, []);
+});
+
+Deno.test("search returns unnormalized jobs when normalization fails", async () => {
+  // Arrange
+  const throwingTitle = {
+    toString() {
+      throw new Error("title boom");
+    },
+  } as unknown as string;
+  const manager = new ScraperManager([
+    {
+      name: "good",
+      source: "test",
+      search: async () => [
+        job({
+          id: "raw",
+          title: throwingTitle,
+          url: "https://company.com/jobs/raw",
+        }),
+      ],
+    },
+  ]);
+
+  // Act
+  const result = await manager.search({ keywords: [], limit: 10 });
+
+  // Assert (do not read result[0].title: it still holds the throwing value)
+  assertEquals(result.length, 1);
+  assertEquals(result[0].id, "raw");
+  assertEquals(result[0].url, "https://company.com/jobs/raw");
 });
 
 Deno.test("filters blocked contact emails", () => {

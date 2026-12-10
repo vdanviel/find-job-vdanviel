@@ -59,6 +59,22 @@ export async function makeJob(input: RawJobInput): Promise<JobPosting | null> {
 }
 
 export async function makeJobs(inputs: RawJobInput[]): Promise<JobPosting[]> {
-  const jobs = await Promise.all(inputs.map(makeJob));
-  return jobs.filter((job): job is JobPosting => job !== null);
+  const settled = await Promise.allSettled(inputs.map(makeJob));
+  const jobs: JobPosting[] = [];
+  settled.forEach((result, index) => {
+    if (result.status === "fulfilled") {
+      if (result.value) jobs.push(result.value);
+    } else {
+      console.warn(
+        `[${inputs[index]?.source}] makeJob failed: ${
+          formatError(result.reason)
+        }`,
+      );
+    }
+  });
+  return jobs;
+}
+
+function formatError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

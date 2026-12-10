@@ -59,7 +59,16 @@ export class ScraperManager {
     const jobs = settled.flatMap((result) =>
       result.status === "fulfilled" ? result.value : []
     );
-    return normalizeAndDedupeJobs(jobs, query).slice(0, limit);
+    try {
+      return normalizeAndDedupeJobs(jobs, query).slice(0, limit);
+    } catch (error) {
+      console.warn(
+        `[scrapers] normalize failed: ${
+          formatError(error)
+        }; returning unnormalized jobs.`,
+      );
+      return jobs.slice(0, limit);
+    }
   }
 
   async fetchAll(query: ScraperQuery): Promise<JobPosting[]> {
@@ -72,15 +81,22 @@ export class ScraperManager {
     limit = 50,
     location?: string,
   ): Promise<JobPosting[]> {
-    return await this.search({
-      keywords: buildSearchKeywords(profile, query),
-      query,
-      profile,
-      limit,
-      location: location ?? profile.preferredLocations[0],
-      language: profile.languages[0]?.replace(/\s*[-—].*$/, "").trim(),
-      maxAgeDays: query ? undefined : env.MAX_AGE_DAYS,
-    });
+    try {
+      return await this.search({
+        keywords: buildSearchKeywords(profile, query),
+        query,
+        profile,
+        limit,
+        location: location ?? profile.preferredLocations[0],
+        language: profile.languages[0]?.replace(/\s*[-—].*$/, "").trim(),
+        maxAgeDays: query ? undefined : env.MAX_AGE_DAYS,
+      });
+    } catch (error) {
+      console.warn(
+        `[scrapers] searchForProfile failed: ${formatError(error)}`,
+      );
+      return [];
+    }
   }
 }
 
