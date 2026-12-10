@@ -9,7 +9,7 @@ import { getEnv, getList } from "../config/env.ts";
 const GITHUB_SEARCH_ISSUES = "https://api.github.com/search/issues";
 const DEFAULT_REPOSITORIES = [
   "backend-br/vagas",
-  "frontend-br/vagas",
+  "frontendbr/vagas",
   "react-brasil/vagas",
   "phpdevbr/vagas",
   "qa-brasil/vagas",

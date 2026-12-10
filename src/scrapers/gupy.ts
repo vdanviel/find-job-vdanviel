@@ -7,7 +7,7 @@ import { fetchJson } from "../utils/http.ts";
 import { cleanText, stripHtml } from "../utils/text.ts";
 import { queryVariants } from "./htmlListing.ts";
 
-const GUPY_API = "https://portal.api.gupy.io/api/v1/jobs";
+const GUPY_API = "https://portal.gupy.io/api/job-search/jobs";
 
 interface GupyResponse {
   data?: unknown[];
@@ -27,7 +27,6 @@ export async function scrapeGupy(query: ScraperQuery): Promise<JobPosting[]> {
     try {
       const url = queryUrl(GUPY_API, {
         jobName: keyword || undefined,
-        name: keyword || undefined,
         limit: perKeyword,
         offset: 0,
       });
