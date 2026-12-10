@@ -44,7 +44,7 @@ Deno.test("createDefaultScrapers excludes removed, keeps conditional", () => {
   const sources = scrapers.map((scraper) => scraper.source);
 
   // Assert
-  assertEquals(scrapers.length, 14);
+  assertEquals(scrapers.length, 18);
   assert(!names.includes("cathoPublic"));
   assert(!names.includes("inhire"));
   assert(!sources.includes("catho-public"));
@@ -53,6 +53,14 @@ Deno.test("createDefaultScrapers excludes removed, keeps conditional", () => {
   assert(names.includes("kenoby"));
   assert(names.includes("feedz"));
   assert(names.includes("webSearch"));
+  assert(names.includes("greenhouse"));
+  assert(names.includes("lever"));
+  assert(names.includes("ashby"));
+  assert(names.includes("hackerNews"));
+  assert(sources.includes("greenhouse"));
+  assert(sources.includes("lever"));
+  assert(sources.includes("ashby"));
+  assert(sources.includes("hacker-news"));
 });
 
 Deno.test("filters blocked contact emails", () => {

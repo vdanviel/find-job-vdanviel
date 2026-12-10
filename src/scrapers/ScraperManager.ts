@@ -1,12 +1,16 @@
 import { scrapeArbeitnow } from "./arbeitnow.ts";
+import { scrapeAshby } from "./ashby.ts";
 import { extractContactEmails } from "./contactExtractor.ts";
 import { scrapeFeedz } from "./feedz.ts";
 import { scrapeGeekHunter } from "./geekhunter.ts";
 import { scrapeGitHubBrasil } from "./githubBrasil.ts";
+import { scrapeGreenhouse } from "./greenhouse.ts";
 import { scrapeGupy } from "./gupy.ts";
+import { scrapeHackerNews } from "./hackerNews.ts";
 import { scrapeInfoJobsBr } from "./infojobsBr.ts";
 import { scrapeJobicy } from "./jobicy.ts";
 import { scrapeKenoby } from "./kenoby.ts";
+import { scrapeLever } from "./lever.ts";
 import { scrapeProgramathor } from "./programathor.ts";
 import { scrapeRemoteOK } from "./remoteok.ts";
 import { scrapeRemotive } from "./remotive.ts";
@@ -98,6 +102,11 @@ export function createDefaultScrapers(): Scraper[] {
     scraper("remoteok", "remoteok", scrapeRemoteOK),
     scraper("weworkremotely", "weworkremotely", scrapeWeWorkRemotely),
     scraper("webSearch", "web-search", scrapeWebSearch),
+    // ATS boards (global; env-overridable company lists) + Hacker News
+    scraper("greenhouse", "greenhouse", scrapeGreenhouse),
+    scraper("lever", "lever", scrapeLever),
+    scraper("ashby", "ashby", scrapeAshby),
+    scraper("hackerNews", "hacker-news", scrapeHackerNews),
   ];
 }
 

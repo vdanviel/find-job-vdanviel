@@ -15,6 +15,10 @@ export type JobSource =
   | "remoteok"
   | "weworkremotely"
   | "web-search"
+  | "greenhouse"
+  | "lever"
+  | "ashby"
+  | "hacker-news"
   | string;
 
 export interface JobPosting {
