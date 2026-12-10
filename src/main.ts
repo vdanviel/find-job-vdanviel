@@ -137,7 +137,7 @@ export async function main(): Promise<void> {
     profileExtractor,
     llm,
     runDaily: () => runDailySafe(),
-    runSearch: async (query, limit = 10) => {
+    runSearch: async (query, limit = 10, options) => {
       const profile = await profileExtractor.getProfile();
       return await searchCompatibleJobs(
         profile,
@@ -145,6 +145,7 @@ export async function main(): Promise<void> {
         query,
         limit,
         scraperManager,
+        options,
       );
     },
     getProfile: () => profileExtractor.getProfile(),

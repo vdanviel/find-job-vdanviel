@@ -36,6 +36,11 @@ export interface ScoredJob {
   evaluation: JobEvaluation;
 }
 
+export interface SearchCompatibleJobsOptions {
+  /** Return top-scored jobs regardless of MIN_MATCH_SCORE/shouldApply (e.g. browsing by area). */
+  ignoreMatchFilter?: boolean;
+}
+
 export interface DailyRoutineResult {
   startedAt: string;
   finishedAt: string;
@@ -400,6 +405,7 @@ export async function searchCompatibleJobs(
   query: string,
   limit = 10,
   scraperManager = new ScraperManager(),
+  options: SearchCompatibleJobsOptions = {},
 ): Promise<ScoredJob[]> {
   let cvMarkdown = "";
   try {
@@ -425,7 +431,9 @@ export async function searchCompatibleJobs(
       job,
       minMatchScore,
     );
-    if (evaluation.matchScore >= minMatchScore && evaluation.shouldApply) {
+    const accepted = options.ignoreMatchFilter ||
+      (evaluation.matchScore >= minMatchScore && evaluation.shouldApply);
+    if (accepted) {
       output.push({ job, evaluation });
     }
     try {

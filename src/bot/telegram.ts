@@ -10,20 +10,27 @@ import {
   pruneOldSeenJobs,
   recordTelegramChat,
 } from "../db/database.ts";
-import type { ScoredJob } from "../jobs/dailyRoutine.ts";
+import type {
+  ScoredJob,
+  SearchCompatibleJobsOptions,
+} from "../jobs/dailyRoutine.ts";
 import type { DailyRoutineResult } from "../jobs/dailyRoutine.ts";
 import type { CvPdfToMarkdownResult } from "../services/profile/CvPdfToMarkdown.ts";
 import type { CandidateProfile } from "../services/profile/ProfileExtractor.ts";
 import type { ProfileExtractor } from "../services/profile/ProfileExtractor.ts";
 import type { LLMProvider } from "../services/llm/LLMProvider.ts";
 import type { JobApplicationMessage } from "../services/queue/SQSService.ts";
-import { truncate } from "../utils/text.ts";
+import { stripHtml, truncate } from "../utils/text.ts";
 
 export interface TelegramServices {
   profileExtractor: ProfileExtractor;
   llm: LLMProvider | null;
   runDaily: () => Promise<DailyRoutineResult>;
-  runSearch: (query: string, limit?: number) => Promise<ScoredJob[]>;
+  runSearch: (
+    query: string,
+    limit?: number,
+    options?: SearchCompatibleJobsOptions,
+  ) => Promise<ScoredJob[]>;
   getProfile?: () => Promise<CandidateProfile>;
   rebuildCvFromPdf?: () => Promise<CvPdfToMarkdownResult>;
 }
@@ -31,6 +38,55 @@ export interface TelegramServices {
 interface PendingApproval {
   application: JobApplicationMessage;
   resolve: (approvedApplication: JobApplicationMessage | null) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export const POSITIONS_PAGE_SIZE = 5;
+export const POSITIONS_LIMIT = 50;
+const POSITIONS_TTL_MS = 30 * 60_000;
+const POSITIONS_DESCRIPTION_LENGTH = 500;
+
+export interface PositionArea {
+  slug: string;
+  label: string;
+  query: string;
+}
+
+export const POSITIONS_AREAS: PositionArea[] = [
+  { slug: "tecnologia", label: "💻 Tecnologia", query: "vagas de tecnologia" },
+  {
+    slug: "administrativo",
+    label: "🗂️ Administrativo",
+    query: "vagas administrativas administrativo",
+  },
+  {
+    slug: "financeiro",
+    label: "💰 Financeiro",
+    query: "vagas financeiras financeiro",
+  },
+  { slug: "marketing", label: "📣 Marketing", query: "vagas de marketing" },
+  { slug: "vendas", label: "🛒 Vendas", query: "vagas de vendas" },
+  {
+    slug: "rh",
+    label: "🧑‍💼 RH",
+    query: "vagas de recursos humanos recrutamento",
+  },
+  {
+    slug: "operacional",
+    label: "🚚 Operacional",
+    query: "vagas operacionais operacional logística",
+  },
+  { slug: "saude", label: "🩺 Saúde", query: "vagas de saúde" },
+];
+
+export function findPositionArea(slug: string): PositionArea | undefined {
+  return POSITIONS_AREAS.find((area) => area.slug === slug);
+}
+
+interface PendingPositions {
+  jobs: ScoredJob[];
+  offset: number;
+  label: string;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -42,6 +98,7 @@ let services: TelegramServices | null = null;
 const pendingApprovals = new Map<string, PendingApproval>();
 const pendingEdits = new Map<string, string>();
 const pendingDeletions = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingPositions = new Map<string, PendingPositions>();
 const conversationHistory: Array<
   { role: "user" | "assistant"; content: string }
 > = [];
@@ -79,6 +136,8 @@ export async function stopTelegramBot(): Promise<void> {
   }
   for (const timer of pendingDeletions.values()) clearTimeout(timer);
   pendingDeletions.clear();
+  for (const pending of pendingPositions.values()) clearTimeout(pending.timer);
+  pendingPositions.clear();
   pendingEdits.clear();
   if (bot && botStarted) await bot.stop().catch(() => undefined);
   botStarted = false;
@@ -316,6 +375,8 @@ function registerHandlers(telegram: Bot): void {
         "/refresh - reler cv.pdf, recriar cv.md e reextrair perfil",
         "/search <termos> - buscar vagas compatíveis",
         "/jobs <termos> - alias de /search",
+        "/positions - vagas do seu perfil, 5 em 5 (botão próxima página)",
+        "/positions <área> - vagas de uma área, ex: /positions financeiro",
         "/daily - executar rotina diária agora",
         "/status - status, contagens e configuração",
         "/stats - contagens locais",
@@ -443,6 +504,19 @@ function registerHandlers(telegram: Bot): void {
     const query = typeof ctx.match === "string" ? ctx.match.trim() : "";
     await runSearchAndReply(ctx, query);
   });
+  telegram.command("positions", async (ctx) => {
+    const term = typeof ctx.match === "string" ? ctx.match.trim() : "";
+    if (term) {
+      await runPositionsAndReply(ctx, term, term, true);
+    } else {
+      await runPositionsAndReply(
+        ctx,
+        "vagas compatíveis com meu perfil",
+        "vagas do seu perfil",
+        false,
+      );
+    }
+  });
 
   telegram.command("daily", async (ctx) => {
     await runDailyAndReply(ctx);
@@ -529,6 +603,34 @@ function registerHandlers(telegram: Bot): void {
       await ctx.reply(`Falha ao apagar vagas: ${formatError(error)}`);
     }
   });
+
+  telegram.callbackQuery(/^pos_next:(.+)$/, async (ctx) => {
+    const token = ctx.match[1];
+    const pending = pendingPositions.get(token);
+    await ctx.answerCallbackQuery(
+      pending
+        ? "Carregando próximas vagas..."
+        : "Sessão expirada. Rode /positions de novo.",
+    );
+    if (!pending) return;
+
+    await ctx.editMessageReplyMarkup().catch(() => undefined);
+    const nextOffset = pending.offset + POSITIONS_PAGE_SIZE;
+    if (nextOffset >= pending.jobs.length) return;
+    pendingPositions.set(token, { ...pending, offset: nextOffset });
+    await sendPositionsPage(ctx, token);
+  });
+
+  telegram.callbackQuery(/^pos_area:(.+)$/, async (ctx) => {
+    const area = findPositionArea(ctx.match[1]);
+    await ctx.answerCallbackQuery(
+      area ? `Buscando: ${area.label}` : "Área inválida.",
+    );
+    if (!area) return;
+
+    await ctx.editMessageReplyMarkup().catch(() => undefined);
+    await runPositionsAndReply(ctx, area.query, area.label, true);
+  });
 }
 
 async function handleNaturalLanguage(
@@ -582,6 +684,124 @@ async function runSearchAndReply(ctx: Context, query: string): Promise<void> {
   } catch (error) {
     await replyLong(ctx, `Falha na busca: ${formatError(error)}`);
   }
+}
+
+async function runPositionsAndReply(
+  ctx: Context,
+  query: string,
+  label: string,
+  ignoreMatchFilter: boolean,
+): Promise<void> {
+  if (!services) {
+    await ctx.reply("Serviços indisponíveis.");
+    return;
+  }
+  await ctx.reply(`🔎 Buscando vagas: ${truncate(label, 200)}...`);
+  try {
+    const jobs = await services.runSearch(query, POSITIONS_LIMIT, {
+      ignoreMatchFilter,
+    });
+    if (!jobs.length) {
+      await ctx.reply(
+        [
+          "Nenhuma vaga encontrada agora para essa busca.",
+          "Escolha uma área abaixo ou rode /positions <termo>, ex: /positions financeiro.",
+        ].join("\n"),
+        { reply_markup: positionsAreaKeyboard() },
+      );
+      return;
+    }
+    await sendPositionsPage(ctx, storePendingPositions(jobs, label));
+  } catch (error) {
+    await replyLong(ctx, `Falha na busca: ${formatError(error)}`);
+  }
+}
+
+function storePendingPositions(jobs: ScoredJob[], label: string): string {
+  const token = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
+  const timer = setTimeout(() => {
+    pendingPositions.delete(token);
+  }, POSITIONS_TTL_MS);
+  pendingPositions.set(token, { jobs, offset: 0, label, timer });
+  return token;
+}
+
+async function sendPositionsPage(ctx: Context, token: string): Promise<void> {
+  const pending = pendingPositions.get(token);
+  if (!pending) return;
+  const page = positionsPage(pending.jobs, pending.offset);
+  for (let i = 0; i < page.items.length; i++) {
+    await ctx.reply(formatPositionJob(page.items[i], page.offset + i + 1));
+  }
+  const control = [
+    `📄 ${pending.label} — Página ${page.pageNumber}/${page.totalPages} • Vagas ${
+      page.offset + 1
+    }-${page.offset + page.items.length} de ${page.total}`,
+    ...(page.hasNext
+      ? []
+      : ["🏁 Fim da lista. Rode /positions de novo para atualizar."]),
+  ].join("\n");
+  await ctx.reply(
+    control,
+    page.hasNext
+      ? {
+        reply_markup: new InlineKeyboard().text(
+          "Próxima página ➡️",
+          `pos_next:${token}`,
+        ),
+      }
+      : {},
+  );
+}
+
+function positionsAreaKeyboard(): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  POSITIONS_AREAS.forEach((area, index) => {
+    keyboard.text(area.label, `pos_area:${area.slug}`);
+    if (index % 2 === 1) keyboard.row();
+  });
+  return keyboard;
+}
+
+export function positionsPage(jobs: ScoredJob[], offset: number) {
+  const start = Math.max(0, offset);
+  const items = jobs.slice(start, start + POSITIONS_PAGE_SIZE);
+  return {
+    items,
+    offset: start,
+    pageNumber: Math.floor(start / POSITIONS_PAGE_SIZE) + 1,
+    totalPages: Math.max(1, Math.ceil(jobs.length / POSITIONS_PAGE_SIZE)),
+    hasNext: start + POSITIONS_PAGE_SIZE < jobs.length,
+    total: jobs.length,
+  };
+}
+
+export function formatPositionJob(item: ScoredJob, position: number): string {
+  const job = item.job;
+  const evaluation = item.evaluation;
+  const contact = job.contactEmail ||
+    job.contactEmails?.filter(Boolean).join(", ");
+  const description = truncate(
+    stripHtml(job.description),
+    POSITIONS_DESCRIPTION_LENGTH,
+  );
+  return [
+    `💼 ${position}. ${job.title}${job.company ? ` — ${job.company}` : ""}`,
+    `Compatibilidade: ${evaluation.matchScore}/100`,
+    `Fonte: ${job.source}`,
+    `Localização: ${
+      job.location || job.country || (job.remote ? "Remote" : "não informada")
+    }`,
+    evaluation.coverLetterLanguage || evaluation.jobLanguage
+      ? `Idioma: ${evaluation.coverLetterLanguage || evaluation.jobLanguage}`
+      : "",
+    `Link: ${job.applyUrl || job.url}`,
+    contact ? `E-mail do recrutador: ${contact}` : "",
+    description ? `Descrição: ${description}` : "",
+    evaluation.matchReasons.length
+      ? `Por quê: ${evaluation.matchReasons.slice(0, 2).join("; ")}`
+      : "",
+  ].filter(Boolean).join("\n");
 }
 
 async function runDailyAndReply(ctx: Context): Promise<void> {
