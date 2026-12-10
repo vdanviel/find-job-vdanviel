@@ -64,21 +64,97 @@ jobs:
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "${SSM_INSTANCE_ID}" \
             --document-name "AWS-RunShellScript" \
-            --parameters "commands=[\"cd ${APP_DIR} && git pull --ff-only origin main && docker compose up -d --build --remove-orphans\"]" \
+            --parameters "commands=[\"cd ${APP_DIR} && git pull --ff-only origin main && HOME=/root COMPOSE_BAKE=false docker compose up -d --build --remove-orphans\"]" \
             --query "Command.CommandId" \
             --output text)
-          echo "command_id=$COMMAND_ID" >> $GITHUB_OUTPUT
+          echo "command_id=$COMMAND_ID" >> "$GITHUB_OUTPUT"
 
       - name: Wait for SSM command completion
+        id: ssm_wait
+        shell: bash
+        env:
+          COMMAND_ID: ${{ steps.ssm_send.outputs.command_id }}
+          MAX_ATTEMPTS: "120"
+          SLEEP_SECONDS: "5"
         run: |
-          aws ssm wait command-executed \
-            --command-id "${{ steps.ssm_send.outputs.command_id }}" \
-            --instance-id "${SSM_INSTANCE_ID}"
+          set -euo pipefail
+
+          INSTANCE_ID="${SSM_INSTANCE_ID}"
+          ERR_FILE="$(mktemp)"
+          STATUS="Pending"
+          trap 'rm -f "$ERR_FILE"' EXIT
+
+          echo "Polling SSM command ${COMMAND_ID} on ${INSTANCE_ID} (max ${MAX_ATTEMPTS} attempts x ${SLEEP_SECONDS}s)"
+
+          for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
+            if ! raw_status="$(aws ssm get-command-invocation \
+              --command-id "$COMMAND_ID" \
+              --instance-id "$INSTANCE_ID" \
+              --query "Status" \
+              --output text 2>"$ERR_FILE")"; then
+              if grep -q "InvocationDoesNotExist" "$ERR_FILE"; then
+                raw_status="Pending"
+              else
+                echo "::error::Unable to read SSM command invocation"
+                cat "$ERR_FILE" >&2
+                exit 1
+              fi
+            fi
+
+            STATUS="${raw_status:-Pending}"
+            STATUS="${STATUS//$'\r'/}"
+            echo "Attempt ${attempt}/${MAX_ATTEMPTS}: Status=${STATUS}"
+
+            case "$STATUS" in
+              Success)
+                echo "SSM command completed successfully."
+                exit 0
+                ;;
+              Failed|Cancelled|Cancelling|TimedOut|Undeliverable|Terminated)
+                echo "::error::SSM command reached terminal failure status: ${STATUS}"
+                exit 1
+                ;;
+              *)
+                if [[ "$attempt" -lt "$MAX_ATTEMPTS" ]]; then
+                  sleep "$SLEEP_SECONDS"
+                fi
+                ;;
+            esac
+          done
+
+          echo "::error::Timed out after $((MAX_ATTEMPTS * SLEEP_SECONDS))s waiting for SSM command; last status: ${STATUS}"
+          exit 1
 
       - name: Get SSM command invocation output
+        if: always() && steps.ssm_send.outputs.command_id != ''
+        shell: bash
+        env:
+          COMMAND_ID: ${{ steps.ssm_send.outputs.command_id }}
         run: |
-          aws ssm get-command-invocation \
-            --command-id "${{ steps.ssm_send.outputs.command_id }}" \
-            --instance-id "${SSM_INSTANCE_ID}" \
-            --query "StandardOutputContent" \
-            --output text
+          set +e
+
+          INSTANCE_ID="${SSM_INSTANCE_ID}"
+
+          echo "=== SSM command summary ==="
+          if ! invocation="$(aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$INSTANCE_ID" \
+            --output json 2>&1)"; then
+            echo "$invocation"
+            echo "::error::Unable to fetch SSM command invocation output"
+            exit 1
+          fi
+
+          status="$(jq -r '.Status // "Unknown"' <<<"$invocation")"
+          status_details="$(jq -r '.StatusDetails // "Unknown"' <<<"$invocation")"
+          response_code="$(jq -r '.ResponseCode // "N/A"' <<<"$invocation")"
+
+          echo "Status: ${status}"
+          echo "StatusDetails: ${status_details}"
+          echo "ResponseCode: ${response_code}"
+          echo
+          echo "=== StandardOutputContent ==="
+          jq -r '.StandardOutputContent // ""' <<<"$invocation"
+          echo
+          echo "=== StandardErrorContent ==="
+          jq -r '.StandardErrorContent // ""' <<<"$invocation"
