@@ -10,7 +10,9 @@ professional summary is hard-coded. Everything relevant is discovered from
 **`data/cv.md`** and the job openings. Fill `data/cv.md`, or provide
 `data/cv.pdf` when `data/cv.md` is missing or blank; configure `.env`, and run.
 On startup, extractable PDF text can be converted into `data/cv.md`, but
-non-empty Markdown is never overwritten. `data/cv.pdf` can also be attached to
+non-empty Markdown is never overwritten. Telegram `/refresh` force-rebuilds
+`data/cv.md` from the PDF and reloads the profile, bypassing the SHA-256 cache
+only when the conversion succeeds. `data/cv.pdf` can also be attached to
 generated emails.
 
 > Only send applications to people/opportunities where you have a legitimate
@@ -27,11 +29,18 @@ generated emails.
 
 - **CV-driven profile extraction**
   - On startup, reads `data/cv.md`.
-  - If the output Markdown file at `CV_MD_PATH` (`data/cv.md` by default) is
-    missing or blank and `CV_PDF_PATH` (`data/cv.pdf` by default) points to a
-    PDF, extracts PDF text into Markdown. Existing non-empty Markdown is
-    preserved; conversion failure or image-only/scanned PDFs leave Markdown
-    unchanged.
+  - At startup, if the output Markdown file at `CV_MD_PATH` (`data/cv.md` by
+    default) is missing or blank and `CV_PDF_PATH` (`data/cv.pdf` by default)
+    points to a PDF, extracts PDF text into Markdown. Existing non-empty
+    Markdown is preserved; conversion failure or image-only/scanned PDFs leave
+    Markdown unchanged.
+  - Telegram `/refresh` force-rebuilds `data/cv.md` from the PDF, overwriting
+    existing Markdown, and replies with the conversion status plus the extracted
+    profile. It force-reloads the profile (bypasses the SHA-256 cache) only when
+    the conversion reports `converted`; otherwise the profile is reloaded
+    normally from the existing Markdown (cache used if unchanged). If the PDF is
+    missing/not a file, has no extractable text, or extraction fails, existing
+    Markdown is kept and the reply carries a warning.
   - Re-reads and re-extracts when the Markdown file is created/modified/removed.
   - LLM extraction fields: `targetPositions`, `seniority`, `stackSkills`,
     `languages`, `preferredLocations`, `professionalSummary`, plus
@@ -44,7 +53,7 @@ generated emails.
     sends `/start` or any message, and app-initiated notifications and approval
     requests go to every registered chat.
   - Commands: `/start`, `/help`, `/id`, `/profile`, `/refresh`, `/search`,
-    `/jobs`, `/daily`, `/status`, `/stats`, `/prune`.
+    `/jobs`, `/daily`, `/status`, `/stats`, `/prune`, `/delete`.
   - Free conversation and natural-language job search.
   - Brazil + abroad searches.
   - Notifications for queued/sent/failed/duplicate/skipped applications, daily
@@ -104,6 +113,10 @@ generated emails.
   - `pruneOldSeenJobs(1)` removes `seen_jobs.viewed_at` older than one month.
     Runs at daily-routine startup, `/prune`, separate daily cron, and app
     startup. `Deno.cron` scheduled cleanup runs at `17 3 * * *`.
+  - `/delete` (with inline confirmation) removes **all** rows from `seen_jobs`,
+    `applications` and `sent_emails` in one transaction; `profile_cache` and
+    `telegram_chats` are preserved. Confirming also clears the local email
+    idempotency history, so jobs may be re-applied on the next daily run.
   - Local process locks + DB uniqueness reduce duplicate sends; external side
     effects and database writes cannot be committed in one transaction with
     SMTP.
@@ -546,6 +559,13 @@ your provider. `SMTP_FROM` falls back to `SMTP_USER`. With `SMTP_AUTH=false`,
    bot uses long polling.
 6. Recommended production setting: `REQUIRE_TELEGRAM_APPROVAL=true` for initial
    testing and periodic review.
+7. `/refresh` force-rebuilds `data/cv.md` from the PDF at `CV_PDF_PATH` and
+   replies with the conversion status and current profile. The profile is
+   force-reloaded (cache bypassed) only when the conversion reports `converted`;
+   otherwise it is reloaded normally from the existing `data/cv.md`. If the PDF
+   is missing/not a file, has no extractable text, or extraction fails, existing
+   `data/cv.md` is kept and the reply includes a warning. See the `data/cv.md`,
+   `data/cv.pdf` section below for statuses.
 
 ---
 
@@ -559,25 +579,38 @@ your provider. `SMTP_FROM` falls back to `SMTP_USER`. With `SMTP_AUTH=false`,
   PDF text is written here as Markdown. Auto-generated output needs human review
   and may need section headings, layout cleanup, or corrections.
 - `data/cv.md` is the default `CV_MD_PATH`; `data/cv.pdf` is the default
-  `CV_PDF_PATH`. Only converted when the output Markdown file is absent/empty;
-  existing non-empty Markdown is not overwritten. Conversion is
-  **startup-only**, runs before profile extraction, and `/refresh` reloads
-  Markdown without reconverting PDF. It uses local PDF text extraction; no OCR
-  is included, image-only/scanned PDFs need OCR or manually supplied Markdown.
-  PDF layout, columns, tables, images, and formatting are not guaranteed to
-  match.
+  `CV_PDF_PATH`. At startup, conversion runs before profile extraction only when
+  the output Markdown file is absent/empty; existing non-empty Markdown is never
+  overwritten. Telegram `/refresh` instead **force-rebuilds** `data/cv.md` from
+  the PDF from scratch (overwrites any existing Markdown) and replies with the
+  conversion status plus the extracted profile. The profile is reloaded from the
+  resulting Markdown, bypassing the SHA-256 cache only when the conversion
+  reports `converted`; otherwise the existing Markdown is kept and the cache is
+  honored. It uses local PDF text extraction; no OCR is included,
+  image-only/scanned PDFs need OCR or manually supplied Markdown. PDF layout,
+  columns, tables, images, and formatting are not guaranteed to match.
+- `/refresh` reports one of these statuses: `converted` (Markdown rebuilt),
+  `pdf_missing` / `pdf_not_file` (PDF at `CV_PDF_PATH` does not exist or is not
+  a file), `no_text` (no extractable text), or `failed` (extraction error). On
+  `pdf_missing`, `pdf_not_file`, `no_text`, and `failed`, existing `data/cv.md`
+  is kept and the reply includes a warning; the profile is reloaded from that
+  existing Markdown.
 - Do not claim skills, employment, seniority, language proficiency, education,
   or results you cannot support. The LLM is instructed not to invent facts, but
   output still needs human review.
 - `data/cv.pdf`: optional input support for generated emails; required for
   actual sending. Attach your real PDF resume. No placeholder invalid PDF is
   shipped. It supplies startup PDF→Markdown extraction only when the output
-  Markdown file is missing or blank. The PDF attachment need not match generated
-  Markdown byte-for-byte, but both should reflect accurate facts.
+  Markdown file is missing or blank, and is the source for `/refresh`'s forced
+  rebuild. The PDF attachment need not match generated Markdown byte-for-byte,
+  but both should reflect accurate facts.
 - Docker Compose bind-mounts `./data` to `/app/data`; named volume `app_db`
   persists `/app/db`.
 - If CV watching misses a replacement generated by atomic rename, `/refresh`
-  forces reload. Updates are debounced.
+  rebuilds `data/cv.md` from the PDF and reloads the profile, bypassing the
+  SHA-256 cache only when the conversion reports `converted`. The write triggers
+  the CV watcher, but its reload is suppressed for ~5s to avoid a second LLM
+  extraction and Telegram notification. Updates are debounced.
 
 ---
 
@@ -684,6 +717,7 @@ src/
   workers/sqsConsumer.ts          SQS consumer + retry/DLQ + idempotency + status
   services/
     profile/ProfileExtractor.ts   CV parsing/profile schema + cache + watcher prep
+    profile/CvPdfToMarkdown.ts    PDF→Markdown: startup fallback + `/refresh` forced rebuild
     llm/
       LLMProvider.ts
       LLMFactory.ts

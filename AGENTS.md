@@ -67,12 +67,23 @@ src/
 - **PDF→Markdown startup fallback**: If output Markdown at `CV_MD_PATH` is
   missing/blank and `CV_PDF_PATH` (`data/cv.pdf` by default) points to a PDF,
   extract local PDF text into `CV_MD_PATH`; existing non-empty Markdown is never
-  overwritten. Conversion is startup-only, not part of `/refresh`; no OCR;
-  scanned PDFs need OCR/manual Markdown; extracted output needs human review.
+  overwritten at startup. No OCR; scanned PDFs need OCR/manual Markdown;
+  extracted output needs human review.
+- **`/refresh` forced rebuild**: Telegram `/refresh` re-extracts `CV_PDF_PATH`
+  and overwrites `CV_MD_PATH` from scratch (ignores the non-empty guard), then
+  replies with the conversion status plus the current profile. The profile is
+  force-reloaded (SHA-256 cache bypassed) only when the conversion status is
+  `converted`. Statuses: `converted`, `pdf_missing`, `pdf_not_file`, `no_text`,
+  `failed`; on the last four, existing Markdown is kept, the reply carries a
+  warning, and the profile is reloaded normally (cache used when CV content is
+  unchanged). Startup behavior is unchanged (never overwrites non-empty
+  Markdown).
 - **On startup**: Reads CV Markdown, extracts profile via LLM (or heuristic
   fallback)
 - **Caching**: SQLite cache keyed by SHA-256 of CV content
-- **Watcher**: `Deno.watchFs` monitors CV file changes (debounced 500ms)
+- **Watcher**: `Deno.watchFs` monitors CV file changes (debounced 500ms). The
+  `cv.md` write from `/refresh` triggers it, but watcher-triggered reloads are
+  suppressed for ~5s to avoid a second LLM extraction and Telegram notification.
 - **No fabrication**: Heuristic fallback only uses facts from CV; never invents
   experience
 
@@ -115,7 +126,13 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 - **Notification destination**: all chats registered when they send `/start` or
   any message (no fixed chat id)
 - **Commands**: `/start`, `/help`, `/profile`, `/refresh`, `/search`, `/jobs`,
-  `/daily`, `/status`, `/stats`, `/prune`
+  `/daily`, `/status`, `/stats`, `/prune`, `/delete` (inline confirmation;
+  deletes all `seen_jobs`, `applications`, `sent_emails` in one transaction,
+  preserving `profile_cache` and `telegram_chats`)
+- **`/refresh`**: force-rebuilds `data/cv.md` from the PDF and replies with
+  status + current profile; forces a profile reload (cache bypass) only when the
+  conversion status is `converted`, otherwise reloads normally; see CV-Driven
+  Profile Extraction above
 - **Free conversation**: Natural language job search
 - **Approval flow**: `REQUIRE_TELEGRAM_APPROVAL=true` → inline buttons ✅/✏️/❌
   per message; editing replaces only `coverLetter`, redisplays it, and requires
@@ -404,20 +421,20 @@ See `terraform/README.md` for:
 
 ## Key Files to Understand
 
-| File                                       | Purpose                                                |
-| ------------------------------------------ | ------------------------------------------------------ |
-| `src/main.ts`                              | Application entry, wiring, cron jobs, shutdown         |
-| `src/config/env.ts`                        | All environment configuration                          |
-| `src/db/database.ts`                       | SQLite schema, helpers, retention                      |
-| `src/services/profile/ProfileExtractor.ts` | CV parsing, LLM/heuristic extraction, caching, watcher |
-| `src/services/profile/CvPdfToMarkdown.ts`  | Startup PDF→Markdown when CV Markdown is absent/blank  |
-| `src/jobs/dailyRoutine.ts`                 | Core search/scoring/cover-letter/SQS pipeline          |
-| `src/workers/sqsConsumer.ts`               | SQS consumer, retry, DLQ, idempotency                  |
-| `src/services/queue/SQSService.ts`         | SQS client wrapper                                     |
-| `src/services/mailer/SMTPMailer.ts`        | SMTP sending with delays, caps, idempotency            |
-| `src/bot/telegram.ts`                      | Telegram bot, commands, approvals                      |
-| `src/scrapers/ScraperManager.ts`           | Scraper orchestration, normalization, dedup            |
-| `src/scrapers/types.ts`                    | Core types: JobPosting, ScraperQuery, Scraper          |
+| File                                       | Purpose                                                                   |
+| ------------------------------------------ | ------------------------------------------------------------------------- |
+| `src/main.ts`                              | Application entry, wiring, cron jobs, shutdown                            |
+| `src/config/env.ts`                        | All environment configuration                                             |
+| `src/db/database.ts`                       | SQLite schema, helpers, retention                                         |
+| `src/services/profile/ProfileExtractor.ts` | CV parsing, LLM/heuristic extraction, caching, watcher                    |
+| `src/services/profile/CvPdfToMarkdown.ts`  | PDF→Markdown: startup fallback (absent/blank) + forced `/refresh` rebuild |
+| `src/jobs/dailyRoutine.ts`                 | Core search/scoring/cover-letter/SQS pipeline                             |
+| `src/workers/sqsConsumer.ts`               | SQS consumer, retry, DLQ, idempotency                                     |
+| `src/services/queue/SQSService.ts`         | SQS client wrapper                                                        |
+| `src/services/mailer/SMTPMailer.ts`        | SMTP sending with delays, caps, idempotency                               |
+| `src/bot/telegram.ts`                      | Telegram bot, commands, approvals                                         |
+| `src/scrapers/ScraperManager.ts`           | Scraper orchestration, normalization, dedup                               |
+| `src/scrapers/types.ts`                    | Core types: JobPosting, ScraperQuery, Scraper                             |
 
 ---
 
