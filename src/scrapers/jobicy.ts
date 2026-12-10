@@ -24,13 +24,24 @@ interface JobicyJob {
   salaryCurrency?: string;
 }
 
+/**
+ * Jobicy's `tag` filter matches single tags only: a phrase keyword
+ * (e.g. "vagas compatíveis com meu perfil") returns jobCount 0, poisoning
+ * the pool. Use the keyword as a tag only when it is a single token.
+ */
+export function jobicyTag(keyword: string): string | undefined {
+  const trimmed = keyword.trim();
+  if (!trimmed || /\s/.test(trimmed)) return undefined;
+  return trimmed;
+}
+
 export async function scrapeJobicy(query: ScraperQuery): Promise<JobPosting[]> {
   const limit = Math.max(1, Math.min(query.limit ?? 50, 100));
   const keyword = queryVariants(query, 1)[0] ?? "";
   // Fetch a healthy pool and score locally rather than narrowing too early.
   const url = queryUrl(JOBICY_API, {
     count: Math.max(limit, 50),
-    tag: keyword || undefined,
+    tag: jobicyTag(keyword),
   });
 
   try {

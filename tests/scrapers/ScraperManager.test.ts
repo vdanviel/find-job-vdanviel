@@ -1,5 +1,8 @@
-import { assertEquals } from "jsr:@std/assert";
-import { normalizeAndDedupeJobs } from "../../src/scrapers/ScraperManager.ts";
+import { assert, assertEquals } from "jsr:@std/assert";
+import {
+  createDefaultScrapers,
+  normalizeAndDedupeJobs,
+} from "../../src/scrapers/ScraperManager.ts";
 import type { JobPosting } from "../../src/scrapers/types.ts";
 
 function job(overrides: Partial<JobPosting>): JobPosting {
@@ -31,6 +34,25 @@ Deno.test("deduplicates by URL and merges contact emails", () => {
     merged[0].contactEmails?.sort(),
     ["hr@company.com", "recruiting@company.com"].sort(),
   );
+});
+
+// Objective: blocked scrapers are gone; conditional scrapers stay registered.
+Deno.test("createDefaultScrapers excludes removed, keeps conditional", () => {
+  // Arrange & Act
+  const scrapers = createDefaultScrapers();
+  const names = scrapers.map((scraper) => scraper.name);
+  const sources = scrapers.map((scraper) => scraper.source);
+
+  // Assert
+  assertEquals(scrapers.length, 14);
+  assert(!names.includes("cathoPublic"));
+  assert(!names.includes("inhire"));
+  assert(!sources.includes("catho-public"));
+  assert(!sources.includes("inhire"));
+  assert(names.includes("jobicy"));
+  assert(names.includes("kenoby"));
+  assert(names.includes("feedz"));
+  assert(names.includes("webSearch"));
 });
 
 Deno.test("filters blocked contact emails", () => {

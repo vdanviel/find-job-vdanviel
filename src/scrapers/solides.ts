@@ -7,6 +7,16 @@ import { extractContactEmails } from "./contactExtractor.ts";
 
 const BASE_URL = "https://vagas.solides.com.br";
 
+/**
+ * Only the root listing works in production: `/vagas?search=` and
+ * `/jobs?search=` return 404 noise. Keep the fallback to the root URL
+ * (with `?search=` when a keyword is present) after the API attempt.
+ */
+export function solidesListingUrls(keyword: string): string[] {
+  const trimmed = keyword.trim();
+  return trimmed ? [queryUrl(BASE_URL, { search: trimmed })] : [BASE_URL];
+}
+
 export async function scrapeSolides(
   query: ScraperQuery,
 ): Promise<JobPosting[]> {
@@ -16,13 +26,7 @@ export async function scrapeSolides(
   const apiJobs = await trySolidesAPI(keyword, limit);
   if (apiJobs.length) return apiJobs.slice(0, limit);
 
-  const listingUrls = keyword
-    ? [
-      queryUrl(BASE_URL, { search: keyword }),
-      queryUrl(`${BASE_URL}/vagas`, { search: keyword }),
-      queryUrl(`${BASE_URL}/jobs`, { search: keyword }),
-    ]
-    : [BASE_URL, `${BASE_URL}/vagas`, `${BASE_URL}/jobs`];
+  const listingUrls = solidesListingUrls(keyword);
 
   return await scrapeLinkedJobs({
     source: "solides",

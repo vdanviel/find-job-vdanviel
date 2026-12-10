@@ -1,11 +1,9 @@
 import { scrapeArbeitnow } from "./arbeitnow.ts";
-import { scrapeCathoPublic } from "./cathoPublic.ts";
 import { extractContactEmails } from "./contactExtractor.ts";
 import { scrapeFeedz } from "./feedz.ts";
 import { scrapeGeekHunter } from "./geekhunter.ts";
 import { scrapeGitHubBrasil } from "./githubBrasil.ts";
 import { scrapeGupy } from "./gupy.ts";
-import { scrapeInhire } from "./inhire.ts";
 import { scrapeInfoJobsBr } from "./infojobsBr.ts";
 import { scrapeJobicy } from "./jobicy.ts";
 import { scrapeKenoby } from "./kenoby.ts";
@@ -86,7 +84,6 @@ export function createDefaultScrapers(): Scraper[] {
   return [
     // Brazil
     scraper("gupy", "gupy", scrapeGupy),
-    scraper("inhire", "inhire", scrapeInhire),
     scraper("solides", "solides", scrapeSolides),
     scraper("kenoby", "kenoby", scrapeKenoby),
     scraper("feedz", "feedz", scrapeFeedz),
@@ -94,7 +91,6 @@ export function createDefaultScrapers(): Scraper[] {
     scraper("geekhunter", "geekhunter", scrapeGeekHunter),
     scraper("githubBrasil", "github-brasil", scrapeGitHubBrasil),
     scraper("infojobsBr", "infojobs-br", scrapeInfoJobsBr),
-    scraper("cathoPublic", "catho-public", scrapeCathoPublic),
     // International / global remote
     scraper("remotive", "remotive", scrapeRemotive),
     scraper("arbeitnow", "arbeitnow", scrapeArbeitnow),

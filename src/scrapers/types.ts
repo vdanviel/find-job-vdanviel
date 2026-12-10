@@ -2,7 +2,6 @@ import type { CandidateProfile } from "../services/profile/ProfileExtractor.ts";
 
 export type JobSource =
   | "gupy"
-  | "inhire"
   | "solides"
   | "kenoby"
   | "feedz"
@@ -10,7 +9,6 @@ export type JobSource =
   | "geekhunter"
   | "github-brasil"
   | "infojobs-br"
-  | "catho-public"
   | "remotive"
   | "arbeitnow"
   | "jobicy"
