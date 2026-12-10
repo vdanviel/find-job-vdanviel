@@ -509,12 +509,7 @@ function registerHandlers(telegram: Bot): void {
     if (term) {
       await runPositionsAndReply(ctx, term, term, true);
     } else {
-      await runPositionsAndReply(
-        ctx,
-        "vagas compatíveis com meu perfil",
-        "vagas do seu perfil",
-        false,
-      );
+      await runPositionsAndReply(ctx, "", "vagas do seu perfil", true);
     }
   });
 
@@ -700,6 +695,9 @@ async function runPositionsAndReply(
   try {
     const jobs = await services.runSearch(query, POSITIONS_LIMIT, {
       ignoreMatchFilter,
+      skipContactEnrichment: true,
+      recordSeen: false,
+      maxEvaluations: POSITIONS_LIMIT,
     });
     if (!jobs.length) {
       await ctx.reply(

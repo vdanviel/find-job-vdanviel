@@ -3,7 +3,14 @@ import {
   inferJobLanguage,
   languageName,
   sanitizeEvaluation,
+  searchCompatibleJobs,
 } from "../../src/jobs/dailyRoutine.ts";
+import { ScraperManager } from "../../src/scrapers/ScraperManager.ts";
+import type { JobPosting, Scraper } from "../../src/scrapers/types.ts";
+import {
+  type CandidateProfile,
+  emptyCandidateProfile,
+} from "../../src/services/profile/ProfileExtractor.ts";
 
 const fallback = {
   matchScore: 50,
@@ -86,4 +93,107 @@ Deno.test("evaluation retains concerns and missing requirements", () => {
   );
   assert(evaluation.concerns.includes("x"));
   assert(evaluation.missingRequirements.includes("y"));
+});
+
+const testProfile: CandidateProfile = {
+  ...emptyCandidateProfile,
+  targetPositions: ["Backend Developer"],
+  stackSkills: ["TypeScript", "Node"],
+  searchKeywords: ["backend"],
+  languages: ["English"],
+};
+
+function fakeJob(index: number): JobPosting {
+  return {
+    id: `fake-job-${index}`,
+    source: "fake",
+    title: `Cook ${index}`,
+    company: "Kitchen Co",
+    description: "Kitchen cooking food role",
+    url: `https://example.com/jobs/${index}`,
+    contactEmails: ["hr@example.com"],
+    contactEmail: "hr@example.com",
+  };
+}
+
+function fakeScraperManager(jobs: JobPosting[]): ScraperManager {
+  const scraper: Scraper = {
+    name: "fake",
+    source: "fake",
+    search: () => Promise.resolve(jobs),
+  };
+  return new ScraperManager([scraper]);
+}
+
+// Objective: ignoreMatchFilter returns even low-scored jobs (score < 70).
+Deno.test("searchCompatibleJobs returns jobs ignoring filter", async () => {
+  // Arrange
+  const manager = fakeScraperManager([fakeJob(1)]);
+
+  // Act
+  const results = await searchCompatibleJobs(
+    testProfile,
+    null,
+    "backend",
+    10,
+    manager,
+    {
+      ignoreMatchFilter: true,
+      skipContactEnrichment: true,
+      recordSeen: false,
+    },
+  );
+
+  // Assert
+  assertEquals(results.length, 1);
+  assert(results[0].evaluation.matchScore < 70);
+});
+
+// Objective: maxEvaluations caps how many scraped jobs are evaluated/returned.
+Deno.test("searchCompatibleJobs maxEvaluations caps evaluated jobs", async () => {
+  // Arrange
+  const manager = fakeScraperManager(
+    [fakeJob(1), fakeJob(2), fakeJob(3), fakeJob(4), fakeJob(5)],
+  );
+
+  // Act
+  const results = await searchCompatibleJobs(
+    testProfile,
+    null,
+    "backend",
+    10,
+    manager,
+    {
+      ignoreMatchFilter: true,
+      skipContactEnrichment: true,
+      recordSeen: false,
+      maxEvaluations: 2,
+    },
+  );
+
+  // Assert
+  assertEquals(results.length, 2);
+});
+
+// Objective: an empty query (bare /positions) still returns profile jobs.
+Deno.test("searchCompatibleJobs works with an empty query", async () => {
+  // Arrange
+  const manager = fakeScraperManager([fakeJob(1), fakeJob(2)]);
+
+  // Act
+  const results = await searchCompatibleJobs(
+    testProfile,
+    null,
+    "",
+    10,
+    manager,
+    {
+      ignoreMatchFilter: true,
+      skipContactEnrichment: true,
+      recordSeen: false,
+    },
+  );
+
+  // Assert
+  assertEquals(results.length, 2);
 });

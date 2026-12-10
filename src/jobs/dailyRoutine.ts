@@ -39,6 +39,15 @@ export interface ScoredJob {
 export interface SearchCompatibleJobsOptions {
   /** Return top-scored jobs regardless of MIN_MATCH_SCORE/shouldApply (e.g. browsing by area). */
   ignoreMatchFilter?: boolean;
+  /** Skip per-job contact-page fetches (enrichContactEmails) in the evaluation loop. */
+  skipContactEnrichment?: boolean;
+  /** Skip recording evaluated jobs as seen when false (e.g. /positions browsing must not pollute seen_jobs). */
+  recordSeen?: boolean;
+  /**
+   * When set, pre-rank scraped jobs by the cheap local heuristic score and
+   * evaluate at most this many jobs (e.g. /positions caps LLM evaluations).
+   */
+  maxEvaluations?: number;
 }
 
 export interface DailyRoutineResult {
@@ -419,11 +428,24 @@ export async function searchCompatibleJobs(
     query,
     Math.max(limit * 3, limit),
   );
+  const maxEvaluations = options.maxEvaluations;
+  const jobsToEvaluate = typeof maxEvaluations === "number"
+    ? [...scraped]
+      .map((job) => ({
+        job,
+        score: heuristicEvaluation(profile, job).matchScore,
+      }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, Math.max(0, maxEvaluations))
+      .map(({ job }) => job)
+    : scraped;
   const output: ScoredJob[] = [];
   const minMatchScore = Math.max(0, Math.min(100, env.MIN_MATCH_SCORE));
 
-  for (const job of scraped) {
-    await enrichContactEmails(job);
+  for (const job of jobsToEvaluate) {
+    if (!options.skipContactEnrichment) {
+      await enrichContactEmails(job);
+    }
     const evaluation = await evaluateJobAdherence(
       llm,
       profile,
@@ -436,21 +458,23 @@ export async function searchCompatibleJobs(
     if (accepted) {
       output.push({ job, evaluation });
     }
-    try {
-      recordSeenJob({
-        id: job.id,
-        source: job.source,
-        sourceId: job.sourceId,
-        title: job.title,
-        company: job.company,
-        url: job.url,
-        contactEmail: job.contactEmail,
-        matchScore: evaluation.matchScore,
-        status: "viewed",
-        payload: { job, evaluation },
-      });
-    } catch {
-      // Search should not fail just because local history could not be updated.
+    if (options.recordSeen !== false) {
+      try {
+        recordSeenJob({
+          id: job.id,
+          source: job.source,
+          sourceId: job.sourceId,
+          title: job.title,
+          company: job.company,
+          url: job.url,
+          contactEmail: job.contactEmail,
+          matchScore: evaluation.matchScore,
+          status: "viewed",
+          payload: { job, evaluation },
+        });
+      } catch {
+        // Search should not fail just because local history could not be updated.
+      }
     }
     if (output.length >= limit) break;
   }

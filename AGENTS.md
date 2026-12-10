@@ -38,7 +38,7 @@ src/
     ├── types.ts                     # JobPosting, ScraperQuery, Scraper interfaces
     ├── ScraperManager.ts            # Concurrent scrapers, error isolation, dedup
     ├── contactExtractor.ts          # Email extraction from descriptions/metadata
-    └── [19+ scraper implementations] # Brazil + international sources
+    └── [14 scraper implementations] # Brazil + international sources
 ```
 
 ---
@@ -131,9 +131,13 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 - **Notification destination**: all chats registered when they send `/start` or
   any message (no fixed chat id)
 - **Commands**: `/start`, `/help`, `/profile`, `/refresh`, `/search`, `/jobs`,
-  `/daily`, `/status`, `/stats`, `/prune`, `/delete` (inline confirmation;
-  deletes all `seen_jobs`, `applications`, `sent_emails` in one transaction,
-  preserving `profile_cache` and `telegram_chats`)
+  `/positions`, `/daily`, `/status`, `/stats`, `/prune`, `/delete` (inline
+  confirmation; deletes all `seen_jobs`, `applications`, `sent_emails` in one
+  transaction, preserving `profile_cache` and `telegram_chats`)
+- **`/positions`**: top-scored jobs without the `MIN_MATCH_SCORE` filter (bare =
+  your profile, with a term = that area), 5 at a time; skips contact enrichment
+  (`skipContactEnrichment`), records nothing as seen (`recordSeen: false`), and
+  caps evaluations at 50 after a heuristic pre-rank (`maxEvaluations`)
 - **`/refresh`**: force-rebuilds `data/cv.md` from the PDF and replies with
   status + current profile; forces a profile reload (cache bypass) only when the
   conversion status is `converted`, otherwise reloads normally; see CV-Driven
@@ -147,14 +151,13 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 
 ---
 
-## Scrapers (19 sources)
+## Scrapers (14 sources)
 
 ### Brazil
 
 | Scraper       | Source        | Config                                    |
 | ------------- | ------------- | ----------------------------------------- |
 | Gupy          | gupy          | Public API                                |
-| Inhire        | inhire        | Public API                                |
 | Solides       | solides       | `FEEDZ_COMPANIES` slugs/URLs              |
 | Kenoby        | kenoby        | `KENOBY_COMPANIES` slugs/URLs             |
 | Feedz         | feedz         | `FEEDZ_COMPANIES` slugs/URLs              |
@@ -162,7 +165,6 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 | GeekHunter    | geekhunter    | Public API                                |
 | GitHub Brasil | github-brasil | `GITHUB_TOKEN`, `GITHUB_JOB_REPOSITORIES` |
 | InfoJobs BR   | infojobs-br   | Public                                    |
-| Catho Public  | catho-public  | Public                                    |
 
 ### International / Global Remote
 
@@ -238,7 +240,7 @@ credentials. Canonical names are fixed by AWS SDK v3; do not invent aliases.
                             ▼
 ┌─────────────┐     ┌──────────────┐     ┌─────────────┐
 │  Scrapers   │◀───│ ScraperManager │───▶│  JobPosting[]│
-│ (19 sources)│     │ (concurrent)   │     │ (normalized) │
+│ (14 sources)│     │ (concurrent)   │     │ (normalized) │
 └─────────────┘     └──────────────┘     └──────┬──────┘
                                                  │
                             ┌────────────────────┘
@@ -405,7 +407,7 @@ See `terraform/README.md` for:
 
 - **Interface**:
   `Scraper { name, source, search(query): Promise<JobPosting[]> }`
-- **Factory**: `createDefaultScrapers()` returns array of 19 scrapers
+- **Factory**: `createDefaultScrapers()` returns array of 14 scrapers
 - **Error isolation**: `Promise.allSettled` - one scraper failure doesn't stop
   others
 - **Normalization**: `normalizeAndDedupeJobs()` - by id, canonical URL,
