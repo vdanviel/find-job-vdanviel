@@ -12,8 +12,9 @@ professional summary is hard-coded. Everything relevant is discovered from
 On startup, extractable PDF text can be converted into `data/cv.md`, but
 non-empty Markdown is never overwritten. Telegram `/refresh` force-rebuilds
 `data/cv.md` from the PDF and reloads the profile, bypassing the SHA-256 cache
-only when the conversion succeeds. `data/cv.pdf` can also be attached to
-generated emails.
+only when the conversion succeeds. Application emails attach the per-language CV
+matching the job: `data/cv/CV_PTBR.pdf` for Portuguese-language jobs and
+`data/cv/CV_EN.pdf` for every other job (always sent with filename `cv.pdf`).
 
 > Only send applications to people/opportunities where you have a legitimate
 > interest and permission. Respect each job site's terms, robots policies,
@@ -104,7 +105,10 @@ generated emails.
     `SMTP_USER`, `SMTP_PASS` = Google App Password (not account password),
     `SMTP_FROM`. Port `465` uses SSL; port `587` uses STARTTLS. Gmail App
     Password spaces are stripped when host is `smtp.gmail.com`.
-  - `data/cv.pdf` attachment (or `CV_PDF_PATH=/app/data/cv.pdf` in Docker).
+  - Per-language CV attachment: `data/cv/CV_PTBR.pdf` for Portuguese jobs,
+    `data/cv/CV_EN.pdf` otherwise (`CV_PDF_PATH_PTBR`/`CV_PDF_PATH_EN`;
+    `/app/data/cv/...` in Docker), falling back to the other variant and then to
+    the legacy `CV_PDF_PATH` (`data/cv.pdf`) when a file is missing.
   - `MAX_EMAILS_PER_DAY=40`.
   - Randomized delays between sends (`MIN_SEND_DELAY_MS`, `MAX_SEND_DELAY_MS`;
     defaults 30s–120s).
@@ -125,11 +129,12 @@ generated emails.
   - Local process locks + DB uniqueness reduce duplicate sends; external side
     effects and database writes cannot be committed in one transaction with
     SMTP.
-- **Job scrapers** (14) in `src/scrapers/`
+- **Job scrapers** (18) in `src/scrapers/`
   - **Brazil:** `gupy`, `solides`, `kenoby`, `feedz`, `programathor`,
     `geekhunter`, `githubBrasil`, `infojobsBr`.
   - **International/global remote:** `remotive`, `arbeitnow`, `jobicy`,
-    `remoteok`, `weworkremotely`, `webSearch`.
+    `remoteok`, `weworkremotely`, `webSearch`, `greenhouse`, `lever`, `ashby`,
+    `hackerNews`.
   - `ScraperManager` runs connectors concurrently, isolates errors, normalizes
     fields, extracts contacts, deduplicates by id/canonical URL/title+company,
     optionally filters recency.
@@ -146,6 +151,12 @@ generated emails.
   - `GITHUB_JOB_REPOSITORIES`: comma-separated `owner/repo` list; defaults to
     `backend-br/vagas`, `frontend-br/vagas`, `react-brasil/vagas`,
     `phpdevbr/vagas`, `qa-brasil/vagas`, `androiddevbr/vagas`.
+  - `GREENHOUSE_BOARDS` / `LEVER_COMPANIES` / `ASHBY_BOARDS`: comma-separated
+    board/company tokens overriding the curated, live-validated defaults in
+    `src/scrapers/{greenhouse,lever,ashby}.ts` (public APIs, no key). Greenhouse
+    accepts plain tokens or board URLs. Hacker News (`hackerNews`) reads the
+    latest "Who is hiring" thread via Algolia/Firebase and needs no
+    configuration.
   - `WEB_SEARCH_PROVIDER=brave|tavily|custom`, `WEB_SEARCH_API_KEY`,
     `BRAVE_SEARCH_API_KEY`, `TAVILY_API_KEY`.
   - `WEB_SEARCH_URL_TEMPLATE`: custom indexed-search URL containing `{query}` or
@@ -529,10 +540,13 @@ your provider. `SMTP_FROM` falls back to `SMTP_USER`. With `SMTP_AUTH=false`,
 6. Keep actual daily sending at/below Gmail's current account limit.
    `MAX_EMAILS_PER_DAY=40` is conservative, not a guarantee; Google's
    documented/current quota for your account wins.
-7. `data/cv.pdf` is attached. Convert your resume to PDF and place it at
-   `data/cv.pdf` (`/app/data/cv.pdf` in Docker). `data/cv.md` remains the source
-   for profile/scoring; it need not match PDF byte-for-byte but should reflect
-   accurate facts.
+7. The CV is attached per job language: Portuguese-language jobs get
+   `data/cv/CV_PTBR.pdf` with a cover letter in (Brazilian) Portuguese; every
+   other job gets `data/cv/CV_EN.pdf` with an English cover letter. The
+   recipient-facing filename is always `cv.pdf`. If the preferred file is
+   missing, the other variant (then legacy `data/cv.pdf`) is used instead.
+   `data/cv.md` remains the source for profile/scoring; it need not match either
+   PDF byte-for-byte but should reflect accurate facts.
 8. Randomized pacing + local daily cap are implemented, but no software can
    override SMTP provider anti-spam rules. Send only relevant, personalized,
    legitimate applications.
@@ -578,7 +592,7 @@ your provider. `SMTP_FROM` falls back to `SMTP_USER`. With `SMTP_AUTH=false`,
 
 ---
 
-## `data/cv.md`, `data/cv.pdf`
+## `data/cv.md`, `data/cv.pdf`, `data/cv/*.pdf`
 
 - `data/cv.md`: structured Markdown template; replace placeholders. Relevant
   sections are `Target Positions`, `Seniority`, `Stack & Skills`, `Languages`,
@@ -608,12 +622,19 @@ your provider. `SMTP_FROM` falls back to `SMTP_USER`. With `SMTP_AUTH=false`,
 - Do not claim skills, employment, seniority, language proficiency, education,
   or results you cannot support. The LLM is instructed not to invent facts, but
   output still needs human review.
-- `data/cv.pdf`: optional input support for generated emails; required for
-  actual sending. Attach your real PDF resume. No placeholder invalid PDF is
-  shipped. It supplies startup PDF→Markdown extraction only when the output
-  Markdown file is missing or blank, and is the source for `/refresh`'s forced
-  rebuild. The PDF attachment need not match generated Markdown byte-for-byte,
-  but both should reflect accurate facts.
+- `data/cv.pdf` (`CV_PDF_PATH`): legacy single PDF. It supplies startup
+  PDF→Markdown extraction only when the output Markdown file is missing or
+  blank, is the source for `/refresh`'s forced rebuild, and is the last-resort
+  email attachment fallback. No placeholder invalid PDF is shipped.
+- `data/cv/CV_PTBR.pdf` (`CV_PDF_PATH_PTBR`) and `data/cv/CV_EN.pdf`
+  (`CV_PDF_PATH_EN`): per-language CVs attached to application emails, selected
+  by the detected job language in `SMTPMailer` — Portuguese jobs → PTBR,
+  everything else (including `unknown`, es, fr, de) → EN. The cover letter
+  follows the same rule (Brazilian Portuguese vs English; subject `Candidatura…`
+  vs `Application…`). If the preferred variant file is missing, the other
+  variant is attached; if neither exists, the legacy `data/cv.pdf` is tried
+  before `MissingCVAttachmentError` is thrown. PDFs need not match the generated
+  Markdown byte-for-byte, but all CV files should reflect accurate facts.
 - Docker Compose bind-mounts `./data` to `/app/data`; named volume `app_db`
   persists `/app/db`.
 - If CV watching misses a replacement generated by atomic rename, `/refresh`
@@ -744,9 +765,13 @@ src/
 
 Producer includes job metadata, match score/reasons, verified-public (not
 legally verified) contact, recipient, localized subject, cover letter, detected
-`jobLanguage`, `coverLetterLanguage`, timestamps. Consumer reads no external CV
-over network; it uses local `data/cv.pdf`. Consumer checks duplicate
-`sent_emails` before sending. Gmail `Message-Id` is recorded when returned.
+`jobLanguage`, `coverLetterLanguage`, timestamps. The letter language is
+normalized producer-side to Portuguese only for Portuguese openings (English
+otherwise). Consumer reads no external CV over network; the mailer attaches the
+local per-language CV (`data/cv/CV_PTBR.pdf` or `data/cv/CV_EN.pdf`, derived
+from `jobLanguage`/`coverLetterLanguage`, with legacy `data/cv.pdf` as final
+fallback) as `cv.pdf`. Consumer checks duplicate `sent_emails` before sending.
+Gmail `Message-Id` is recorded when returned.
 
 ---
 

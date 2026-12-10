@@ -38,7 +38,7 @@ src/
     ├── types.ts                     # JobPosting, ScraperQuery, Scraper interfaces
     ├── ScraperManager.ts            # Concurrent scrapers, error isolation, dedup
     ├── contactExtractor.ts          # Email extraction from descriptions/metadata
-    └── [14 scraper implementations] # Brazil + international sources
+    └── [18 scraper implementations] # Brazil + international sources
 ```
 
 ---
@@ -122,7 +122,13 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 - Generic SMTP (any provider), TLS auto-detection (port 465=SSL, 587=STARTTLS)
 - Daily cap: `MAX_EMAILS_PER_DAY` (default 40)
 - Randomized delays: `MIN_SEND_DELAY_MS` (30s) to `MAX_SEND_DELAY_MS` (120s)
-- Attaches `data/cv.pdf` if present
+- Attaches the per-language CV derived from the message languages
+  (`src/utils/language.ts` + `SMTPMailer`): Portuguese jobs →
+  `data/cv/CV_PTBR.pdf` (`CV_PDF_PATH_PTBR`), everything else →
+  `data/cv/CV_EN.pdf` (`CV_PDF_PATH_EN`); falls back to the other variant, then
+  legacy `data/cv.pdf` (`CV_PDF_PATH`), throwing `MissingCVAttachmentError` only
+  when no candidate exists. Recipient-facing filename is always `cv.pdf`. Cover
+  letters follow the same rule (Brazilian Portuguese vs English)
 - Telegram notifications for sent/failed/duplicate/skipped
 
 ### 5. Telegram Bot (grammy)
@@ -151,7 +157,7 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 
 ---
 
-## Scrapers (14 sources)
+## Scrapers (18 sources)
 
 ### Brazil
 
@@ -168,14 +174,18 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 
 ### International / Global Remote
 
-| Scraper          | Source         | Config                                                 |
-| ---------------- | -------------- | ------------------------------------------------------ |
-| Remotive         | remotive       | Public API                                             |
-| Arbeitnow        | arbeitnow      | Public API                                             |
-| Jobicy           | jobicy         | Public API                                             |
-| RemoteOK         | remoteok       | Public API                                             |
-| We Work Remotely | weworkremotely | Public API                                             |
-| Web Search       | web-search     | `WEB_SEARCH_PROVIDER` (brave/tavily/custom) + API keys |
+| Scraper          | Source         | Config                                                      |
+| ---------------- | -------------- | ----------------------------------------------------------- |
+| Remotive         | remotive       | Public API                                                  |
+| Arbeitnow        | arbeitnow      | Public API                                                  |
+| Jobicy           | jobicy         | Public API                                                  |
+| RemoteOK         | remoteok       | Public API                                                  |
+| We Work Remotely | weworkremotely | Public API                                                  |
+| Web Search       | web-search     | `WEB_SEARCH_PROVIDER` (brave/tavily/custom) + API keys      |
+| Greenhouse       | greenhouse     | Public API (no key); `GREENHOUSE_BOARDS` overrides defaults |
+| Lever            | lever          | Public API (no key); `LEVER_COMPANIES` overrides defaults   |
+| Ashby            | ashby          | Public API (no key); `ASHBY_BOARDS` overrides defaults      |
+| Hacker News      | hacker-news    | Algolia + Firebase (no key); latest "Who is hiring" thread  |
 
 **ScraperManager**: Runs all concurrently, isolates errors, normalizes fields,
 extracts contacts, deduplicates.
@@ -212,6 +222,8 @@ MAX_AGE_DAYS=30
 DB_PATH=./db/find-job-vdanviel.db
 CV_MD_PATH=./data/cv.md
 CV_PDF_PATH=./data/cv.pdf
+CV_PDF_PATH_PTBR=./data/cv/CV_PTBR.pdf
+CV_PDF_PATH_EN=./data/cv/CV_EN.pdf
 REQUIRE_TELEGRAM_APPROVAL=false
 APPROVAL_TIMEOUT_MINUTES=60
 MAX_EMAILS_PER_DAY=40
@@ -240,7 +252,7 @@ credentials. Canonical names are fixed by AWS SDK v3; do not invent aliases.
                             ▼
 ┌─────────────┐     ┌──────────────┐     ┌─────────────┐
 │  Scrapers   │◀───│ ScraperManager │───▶│  JobPosting[]│
-│ (14 sources)│     │ (concurrent)   │     │ (normalized) │
+│ (18 sources)│     │ (concurrent)   │     │ (normalized) │
 └─────────────┘     └──────────────┘     └──────┬──────┘
                                                  │
                             ┌────────────────────┘
@@ -407,7 +419,7 @@ See `terraform/README.md` for:
 
 - **Interface**:
   `Scraper { name, source, search(query): Promise<JobPosting[]> }`
-- **Factory**: `createDefaultScrapers()` returns array of 14 scrapers
+- **Factory**: `createDefaultScrapers()` returns array of 18 scrapers
 - **Error isolation**: `Promise.allSettled` - one scraper failure doesn't stop
   others
 - **Normalization**: `normalizeAndDedupeJobs()` - by id, canonical URL,
@@ -449,8 +461,9 @@ See `terraform/README.md` for:
 
 - **Secrets**: Only in environment/secret manager, never in SQLite/logs/commits
 - **AWS**: No manual credentials; default credential chain only
-- **CV data**: `data/cv.md` (source) + `data/cv.pdf` (attachment) -
-  user-controlled
+- **CV data**: `data/cv.md` (source) + `data/cv/CV_PTBR.pdf` /
+  `data/cv/CV_EN.pdf` (per-language attachments; legacy `data/cv.pdf` for
+  PDF→Markdown conversion/fallback) - user-controlled, gitignored/dockerignored
 - **Database**: Contains profile summary, job descriptions, contacts, generated
   letters - protect backups/disk encryption
 - **Retention**: `seen_jobs` older than 1 month pruned; consider retention for
