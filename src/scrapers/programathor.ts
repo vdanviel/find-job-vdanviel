@@ -13,7 +13,6 @@ export async function scrapeProgramathor(
     ? [
       queryUrl(`${BASE_URL}/jobs`, { search: keyword }),
       queryUrl(`${BASE_URL}/jobs`, { query: keyword }),
-      `${BASE_URL}/jobs?search=${encodeURIComponent(keyword)}`,
     ]
     : [`${BASE_URL}/jobs`];
 
