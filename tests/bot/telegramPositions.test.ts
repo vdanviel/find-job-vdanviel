@@ -1,10 +1,20 @@
-import { assert, assertEquals, assertStringIncludes } from "jsr:@std/assert";
 import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "jsr:@std/assert";
+import { GrammyError, HttpError } from "npm:grammy";
+import {
+  describeTelegramError,
   findPositionArea,
   formatPositionJob,
+  isFatalTelegramError,
+  isRetryableTelegramError,
   POSITIONS_AREAS,
   POSITIONS_PAGE_SIZE,
   positionsPage,
+  retryTelegramSend,
 } from "../../src/bot/telegram.ts";
 import type { ScoredJob } from "../../src/jobs/dailyRoutine.ts";
 
@@ -152,4 +162,145 @@ Deno.test("position area callback data fits the 64-byte limit", () => {
   for (const area of POSITIONS_AREAS) {
     assert(`pos_area:${area.slug}`.length <= 64, area.slug);
   }
+});
+
+function httpError(): HttpError {
+  return new HttpError(
+    "Network request for 'sendMessage' failed!",
+    new Error("socket hang up"),
+  );
+}
+
+function grammyError(errorCode: number, description = "test failure") {
+  return new GrammyError(
+    `Call to 'sendMessage' failed! (${errorCode}: ${description})`,
+    { ok: false, error_code: errorCode, description },
+    "sendMessage",
+    {},
+  );
+}
+
+// Objective: transient network and server errors are classified retryable.
+Deno.test("isRetryableTelegramError accepts HttpError, 429 and 5xx", () => {
+  // Arrange & Act & Assert
+  assert(isRetryableTelegramError(httpError()));
+  assert(isRetryableTelegramError(grammyError(429, "Too Many Requests")));
+  assert(isRetryableTelegramError(grammyError(500, "Internal Server Error")));
+  assert(isRetryableTelegramError(grammyError(502, "Bad Gateway")));
+});
+
+// Objective: per-chat and unknown errors are not classified retryable.
+Deno.test("isRetryableTelegramError rejects 400, 403 and generic errors", () => {
+  // Arrange & Act & Assert
+  assert(!isRetryableTelegramError(grammyError(400, "Bad Request")));
+  assert(!isRetryableTelegramError(grammyError(403, "Forbidden")));
+  assert(!isRetryableTelegramError(new Error("boom")));
+});
+
+// Objective: only 401/409 (broken bot configuration) are fatal.
+Deno.test("isFatalTelegramError accepts only 401 and 409", () => {
+  // Arrange & Act & Assert
+  assert(isFatalTelegramError(grammyError(401, "Unauthorized")));
+  assert(isFatalTelegramError(grammyError(409, "Conflict")));
+  assert(!isFatalTelegramError(grammyError(403, "Forbidden")));
+  assert(!isFatalTelegramError(httpError()));
+});
+
+// Objective: HttpError descriptions never leak the bot token from the cause.
+Deno.test("describeTelegramError redacts HttpError causes with the token", () => {
+  // Arrange
+  const secretUrl =
+    "request to https://api.telegram.org/bot123456:SECRET/sendMessage failed, reason: socket hang up";
+  const error = new HttpError(
+    "Network request for 'sendMessage' failed!",
+    new Error(secretUrl),
+  );
+
+  // Act
+  const description = describeTelegramError(error);
+
+  // Assert
+  assertStringIncludes(
+    description,
+    "Network request for 'sendMessage' failed!",
+  );
+  assert(!description.includes("SECRET"));
+  assert(!description.includes("api.telegram.org"));
+});
+
+// Objective: a transient failure is retried and then succeeds.
+Deno.test("retryTelegramSend succeeds after one transient failure", async () => {
+  // Arrange
+  const sleeps: number[] = [];
+  let attempts = 0;
+  const operation = async (): Promise<string> => {
+    attempts++;
+    if (attempts === 1) throw httpError();
+    return "ok";
+  };
+
+  // Act
+  const result = await retryTelegramSend(operation, {
+    sleep: (ms) => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    },
+  });
+
+  // Assert
+  assertEquals(result, "ok");
+  assertEquals(attempts, 2);
+  assertEquals(sleeps, [500]);
+});
+
+// Objective: a non-retryable failure is thrown immediately, without retry.
+Deno.test("retryTelegramSend does not retry non-retryable errors", async () => {
+  // Arrange
+  const sleeps: number[] = [];
+  let attempts = 0;
+  const operation = async (): Promise<string> => {
+    attempts++;
+    throw grammyError(403, "Forbidden: bot was blocked");
+  };
+
+  // Act & Assert
+  await assertRejects(
+    () =>
+      retryTelegramSend(operation, {
+        sleep: (ms) => {
+          sleeps.push(ms);
+          return Promise.resolve();
+        },
+      }),
+    GrammyError,
+  );
+  assertEquals(attempts, 1);
+  assertEquals(sleeps, []);
+});
+
+// Objective: persistent transient failures exhaust the bounded retries.
+Deno.test("retryTelegramSend gives up after maxRetries with backoff", async () => {
+  // Arrange
+  const sleeps: number[] = [];
+  let attempts = 0;
+  const operation = async (): Promise<string> => {
+    attempts++;
+    throw httpError();
+  };
+
+  // Act & Assert
+  await assertRejects(
+    () =>
+      retryTelegramSend(operation, {
+        maxRetries: 2,
+        baseDelayMs: 100,
+        sleep: (ms) => {
+          sleeps.push(ms);
+          return Promise.resolve();
+        },
+      }),
+    HttpError,
+  );
+  assertEquals(attempts, 3);
+  assertEquals(sleeps, [100, 200]);
 });

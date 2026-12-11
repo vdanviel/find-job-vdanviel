@@ -1,4 +1,10 @@
-import { Bot, type Context, GrammyError, InlineKeyboard } from "npm:grammy";
+import {
+  Bot,
+  type Context,
+  GrammyError,
+  HttpError,
+  InlineKeyboard,
+} from "npm:grammy";
 import { env } from "../config/env.ts";
 import {
   deleteAllPersistedJobs,
@@ -136,6 +142,28 @@ export function startTelegramBot(
 
   bot = new Bot(token);
   registerHandlers(bot);
+  // Outermost error boundary. Without this, grammY's default handler stops
+  // polling on the first middleware error (e.g. a transient ECONNRESET on
+  // sendMessage during /positions paging). Log and continue for transient
+  // or per-chat failures; only fatal config errors (401/409) stop the bot.
+  // Never reply from here: with HttpError the network is down, and a
+  // second throw would stop the bot exactly like the default handler.
+  bot.catch((err) => {
+    const error = err.error;
+    if (isFatalTelegramError(error)) {
+      console.error(
+        `[telegram] fatal error handling update ${err.ctx.update.update_id}: ${
+          describeTelegramError(error)
+        }`,
+      );
+      throw error;
+    }
+    console.warn(
+      `[telegram] error handling update ${err.ctx.update.update_id}: ${
+        describeTelegramError(error)
+      }`,
+    );
+  });
   botStarted = true;
   void bot.start({
     onStart: (botInfo) => {
@@ -692,14 +720,30 @@ function registerHandlers(telegram: Bot): void {
       pending
         ? "Carregando próximas vagas..."
         : "Sessão expirada. Rode /positions de novo.",
-    );
+    ).catch(() => undefined);
     if (!pending) return;
 
-    await ctx.editMessageReplyMarkup().catch(() => undefined);
     const nextOffset = pending.offset + POSITIONS_PAGE_SIZE;
     if (nextOffset >= pending.jobs.length) return;
+    try {
+      await sendPositionsPage(ctx, token, nextOffset);
+    } catch (error) {
+      // Keep the old offset and the old "Próxima página" button so the user
+      // can tap again instead of losing the page to a transient failure.
+      console.warn(
+        `[telegram positions] failed to send page at offset ${nextOffset}: ${
+          describeTelegramError(error)
+        }`,
+      );
+      await retryTelegramSend(() =>
+        ctx.reply(
+          "⚠️ Falha de rede ao carregar as vagas. Toque em “Próxima página” de novo.",
+        )
+      ).catch(() => undefined);
+      return;
+    }
     pendingPositions.set(token, { ...pending, offset: nextOffset });
-    await sendPositionsPage(ctx, token);
+    await ctx.editMessageReplyMarkup().catch(() => undefined);
   });
 
   telegram.callbackQuery(/^pos_area:(.+)$/, async (ctx) => {
@@ -802,12 +846,89 @@ function storePendingPositions(jobs: ScoredJob[], label: string): string {
   return token;
 }
 
-async function sendPositionsPage(ctx: Context, token: string): Promise<void> {
+/**
+ * Whether a Telegram API failure is transient and worth retrying:
+ * network-level HttpError (ECONNRESET, socket hang up) and GrammyError
+ * 429 (rate limited) or 5xx (server-side). Per-chat failures such as
+ * 400/403 are not retryable at this layer.
+ */
+export function isRetryableTelegramError(error: unknown): boolean {
+  if (error instanceof HttpError) return true;
+  if (error instanceof GrammyError) {
+    return error.error_code === 429 || error.error_code >= 500;
+  }
+  return false;
+}
+
+/** GrammyError codes that mean the bot configuration itself is broken. */
+export function isFatalTelegramError(error: unknown): boolean {
+  return error instanceof GrammyError &&
+    (error.error_code === 401 || error.error_code === 409);
+}
+
+/**
+ * One-line, token-safe description of a Telegram failure for logs.
+ * Deliberately excludes HttpError.cause: the underlying fetch error
+ * embeds the full api.telegram.org URL, bot token included.
+ */
+export function describeTelegramError(error: unknown): string {
+  if (error instanceof GrammyError) {
+    return `${error.method} ${error.error_code} ${error.description}`;
+  }
+  if (error instanceof HttpError) return error.message;
+  return formatError(error);
+}
+
+export interface TelegramRetryOptions {
+  maxRetries?: number;
+  baseDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * Runs a Telegram send operation, retrying transient failures (see
+ * isRetryableTelegramError) with exponential backoff. Bounded so a
+ * network outage cannot block grammY's sequential polling loop.
+ */
+export async function retryTelegramSend<T>(
+  operation: () => Promise<T>,
+  options: TelegramRetryOptions = {},
+): Promise<T> {
+  const maxRetries = options.maxRetries ?? 2;
+  const baseDelayMs = options.baseDelayMs ?? 500;
+  const sleep = options.sleep ??
+    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  for (let attempt = 0;; attempt++) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (attempt >= maxRetries || !isRetryableTelegramError(error)) {
+        throw error;
+      }
+      const delayMs = baseDelayMs * 2 ** attempt;
+      console.warn(
+        `[telegram] retryable send failed (${
+          describeTelegramError(error)
+        }); retry ${attempt + 1}/${maxRetries} in ${delayMs}ms`,
+      );
+      await sleep(delayMs);
+    }
+  }
+}
+
+async function sendPositionsPage(
+  ctx: Context,
+  token: string,
+  offset?: number,
+): Promise<void> {
   const pending = pendingPositions.get(token);
   if (!pending) return;
-  const page = positionsPage(pending.jobs, pending.offset);
+  const page = positionsPage(pending.jobs, offset ?? pending.offset);
   for (let i = 0; i < page.items.length; i++) {
-    await ctx.reply(formatPositionJob(page.items[i], page.offset + i + 1));
+    const item = page.items[i];
+    await retryTelegramSend(() =>
+      ctx.reply(formatPositionJob(item, page.offset + i + 1))
+    );
   }
   const control = [
     `📄 ${pending.label} — Página ${page.pageNumber}/${page.totalPages} • Vagas ${
@@ -817,16 +938,18 @@ async function sendPositionsPage(ctx: Context, token: string): Promise<void> {
       ? []
       : ["🏁 Fim da lista. Rode /positions de novo para atualizar."]),
   ].join("\n");
-  await ctx.reply(
-    control,
-    page.hasNext
-      ? {
-        reply_markup: new InlineKeyboard().text(
-          "Próxima página ➡️",
-          `pos_next:${token}`,
-        ),
-      }
-      : {},
+  await retryTelegramSend(() =>
+    ctx.reply(
+      control,
+      page.hasNext
+        ? {
+          reply_markup: new InlineKeyboard().text(
+            "Próxima página ➡️",
+            `pos_next:${token}`,
+          ),
+        }
+        : {},
+    )
   );
 }
 
