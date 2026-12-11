@@ -7,14 +7,14 @@ import {
 } from "npm:grammy";
 import { env } from "../config/env.ts";
 import {
-  deleteAllPersistedJobs,
-  getPersistedJobCounts,
+  type AllTableCounts,
+  getAllTableCounts,
   getSeenJobCount,
   getSentEmailCount,
   listKnownTelegramChatIds,
-  type PersistedJobCounts,
   pruneOldSeenJobs,
   recordTelegramChat,
+  truncateAllTables,
 } from "../db/database.ts";
 import type {
   ScoredJob,
@@ -43,6 +43,7 @@ export interface TelegramServices {
   ) => Promise<ScoredJob[]>;
   getProfile?: () => Promise<CandidateProfile>;
   rebuildCvFromPdf?: () => Promise<CvPdfToMarkdownResult>;
+  purgeQueue?: () => Promise<void>;
   isScrapingBusy?: () => boolean;
 }
 
@@ -492,7 +493,7 @@ function registerHandlers(telegram: Bot): void {
         "/status - status, contagens e configuração",
         "/stats - contagens locais",
         "/prune - apagar vagas vistas há mais de 1 mês",
-        "/delete - apagar TODAS as vagas persistidas (pede confirmação)",
+        "/delete - apagar TODAS as tabelas do banco e esvaziar a fila SQS (pede confirmação)",
         "",
         "Aprovações de e-mail permitem aprovar, editar o corpo ou rejeitar.",
         "",
@@ -588,12 +589,10 @@ function registerHandlers(telegram: Bot): void {
   });
 
   telegram.command("delete", async (ctx) => {
-    const counts = safePersistedCounts();
-    const total = counts.seenJobs + counts.applications + counts.sentEmails;
-    if (total === 0) {
-      await ctx.reply("Não há vagas persistidas para apagar.");
-      return;
-    }
+    // No early return for empty tables: the SQS queue may still hold items
+    // even when every table is already empty, so confirmation is always
+    // offered (the queue contents cannot be counted locally).
+    const counts = safeAllTableCounts();
 
     const token = crypto.randomUUID().replace(/-/g, "").slice(0, 24);
     const timer = setTimeout(() => {
@@ -606,13 +605,15 @@ function registerHandlers(telegram: Bot): void {
       .text("❌ Cancelar", `delete_no:${token}`);
     await ctx.reply(
       [
-        "⚠️ Exclusão permanente de vagas persistidas",
+        "⚠️ Exclusão permanente: TODAS as tabelas + fila SQS",
         `Vagas vistas: ${counts.seenJobs}`,
         `Candidaturas: ${counts.applications}`,
         `Emails enviados: ${counts.sentEmails}`,
+        `Perfil em cache: ${counts.profileCache}`,
+        `Chats do Telegram: ${counts.telegramChats}`,
         "",
-        "Isso apaga TODO o histórico local de vagas.",
-        "O perfil extraído do CV e os chats do Telegram serão mantidos.",
+        "Isso apaga TODOS os dados locais e esvazia a fila principal do SQS (inclui mensagens em trânsito).",
+        "Após a exclusão, envie /start de novo para registrar seu chat; o perfil será reextraído do CV na próxima leitura.",
       ].join("\n"),
       { reply_markup: keyboard },
     );
@@ -696,20 +697,10 @@ function registerHandlers(telegram: Bot): void {
     }
 
     try {
-      const removed = deleteAllPersistedJobs();
-      await replyLong(
-        ctx,
-        [
-          "✅ Vagas persistidas apagadas:",
-          `Vagas vistas: ${removed.seenJobs}`,
-          `Candidaturas: ${removed.applications}`,
-          `Emails enviados: ${removed.sentEmails}`,
-          "",
-          "Perfil e chats do Telegram foram mantidos.",
-        ].join("\n"),
-      );
+      const result = await deleteAllData(services?.purgeQueue);
+      await replyLong(ctx, buildDeleteReply(result));
     } catch (error) {
-      await ctx.reply(`Falha ao apagar vagas: ${formatError(error)}`);
+      await ctx.reply(`Falha ao apagar dados: ${formatError(error)}`);
     }
   });
 
@@ -1193,6 +1184,67 @@ export function buildRefreshReply(
   }
 }
 
+export interface DeleteAllResult {
+  removed: AllTableCounts | null;
+  queuePurged: boolean;
+  errors: string[];
+}
+
+/**
+ * Purges the main SQS queue first, then truncates every DB table. Purge
+ * first so rows recorded while draining pre-purge in-flight messages are
+ * still cleaned by the truncate right after. Both steps are attempted even
+ * if the other fails; failures are collected and reported, never swallowed.
+ */
+export async function deleteAllData(
+  purgeQueue?: () => Promise<void>,
+): Promise<DeleteAllResult> {
+  const errors: string[] = [];
+  let queuePurged = false;
+  if (!purgeQueue) {
+    errors.push("fila SQS não configurada (purge indisponível)");
+  } else {
+    try {
+      await purgeQueue();
+      queuePurged = true;
+    } catch (error) {
+      errors.push(`fila SQS: ${formatError(error)}`);
+    }
+  }
+
+  let removed: AllTableCounts | null = null;
+  try {
+    removed = truncateAllTables();
+  } catch (error) {
+    errors.push(`banco de dados: ${formatError(error)}`);
+  }
+
+  return { removed, queuePurged, errors };
+}
+
+export function buildDeleteReply(result: DeleteAllResult): string {
+  const complete = result.removed !== null && result.queuePurged;
+  const lines = [
+    complete ? "✅ Exclusão concluída:" : "⚠️ Exclusão parcial:",
+  ];
+  if (result.removed) {
+    lines.push(
+      `Banco de dados (todas as tabelas): vagas vistas ${result.removed.seenJobs}, candidaturas ${result.removed.applications}, emails enviados ${result.removed.sentEmails}, perfil em cache ${result.removed.profileCache}, chats do Telegram ${result.removed.telegramChats}`,
+    );
+  }
+  lines.push(
+    result.queuePurged
+      ? "Fila SQS principal: esvaziada"
+      : "Fila SQS principal: NÃO esvaziada",
+  );
+  for (const error of result.errors) lines.push(`Erro: ${error}`);
+  lines.push(
+    "",
+    "Envie /start de novo para registrar seu chat; o perfil será reextraído do CV na próxima leitura.",
+  );
+  return lines.join("\n");
+}
+
 function ctxChatKey(ctx: Context): string | null {
   return ctx.chat?.id === undefined ? null : String(ctx.chat.id);
 }
@@ -1293,11 +1345,17 @@ function safeCount(fn: () => number): number {
   }
 }
 
-function safePersistedCounts(): PersistedJobCounts {
+function safeAllTableCounts(): AllTableCounts {
   try {
-    return getPersistedJobCounts();
+    return getAllTableCounts();
   } catch {
-    return { seenJobs: 0, applications: 0, sentEmails: 0 };
+    return {
+      seenJobs: 0,
+      applications: 0,
+      sentEmails: 0,
+      profileCache: 0,
+      telegramChats: 0,
+    };
   }
 }
 

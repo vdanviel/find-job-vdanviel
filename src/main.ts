@@ -174,6 +174,7 @@ export async function main(): Promise<void> {
         mdPath: env.CV_MD_PATH,
       });
     },
+    purgeQueue: () => sqs.purgeQueue(),
   });
 
   if (llmConfigurationError) {

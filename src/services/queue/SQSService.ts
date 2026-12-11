@@ -2,6 +2,7 @@ import {
   ChangeMessageVisibilityCommand,
   DeleteMessageCommand,
   type Message,
+  PurgeQueueCommand,
   ReceiveMessageCommand,
   SendMessageCommand,
   SQSClient,
@@ -115,6 +116,18 @@ export class SQSService {
         QueueUrl: queueUrl,
         ReceiptHandle: message.ReceiptHandle,
       }),
+    );
+  }
+
+  /**
+   * Deletes every message in the queue, including in-flight ones. AWS takes
+   * up to 60s to finish and rejects a repeat call within that window with
+   * `PurgeQueueInProgress`. Requires the `sqs:PurgeQueue` IAM action.
+   */
+  async purgeQueue(queueUrl = env.SQS_QUEUE_URL): Promise<void> {
+    if (!queueUrl) throw new Error("SQS_QUEUE_URL is required.");
+    await this.client.send(
+      new PurgeQueueCommand({ QueueUrl: queueUrl }),
     );
   }
 

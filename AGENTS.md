@@ -141,8 +141,11 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
   any message (no fixed chat id)
 - **Commands**: `/start`, `/help`, `/profile`, `/refresh`, `/positions`,
   `/daily`, `/status`, `/stats`, `/prune`, `/delete` (inline confirmation;
-  deletes all `seen_jobs`, `applications`, `sent_emails` in one transaction,
-  preserving `profile_cache` and `telegram_chats`)
+  purges the main SQS queue, then truncates ALL tables — `seen_jobs`,
+  `applications`, `sent_emails`, `profile_cache`, `telegram_chats` — in one
+  transaction, reporting per-step failures; send `/start` again afterwards to
+  re-register the chat, and the profile is re-extracted from the CV on next
+  load)
 - **`/positions`**: most recent jobs first (`postedAt` descending; jobs without
   a valid date go last, match score breaks ties) without the `MIN_MATCH_SCORE`
   filter (bare = your profile, with a term = that area), 5 at a time; skips

@@ -40,6 +40,11 @@ export interface PersistedJobCounts {
   sentEmails: number;
 }
 
+export interface AllTableCounts extends PersistedJobCounts {
+  profileCache: number;
+  telegramChats: number;
+}
+
 const schema = `
 CREATE TABLE IF NOT EXISTS seen_jobs (
   id TEXT PRIMARY KEY,
@@ -410,6 +415,48 @@ export function deleteAllPersistedJobs(): PersistedJobCounts {
       seenJobs: run("DELETE FROM seen_jobs").changes,
       applications: run("DELETE FROM applications").changes,
       sentEmails: run("DELETE FROM sent_emails").changes,
+    };
+    database.exec("COMMIT");
+    return removed;
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export function getAllTableCounts(): AllTableCounts {
+  return {
+    ...getPersistedJobCounts(),
+    profileCache: Number(
+      get<{ count: number }>("SELECT COUNT(*) AS count FROM profile_cache")
+        ?.count ??
+        0,
+    ),
+    telegramChats: Number(
+      get<{ count: number }>("SELECT COUNT(*) AS count FROM telegram_chats")
+        ?.count ??
+        0,
+    ),
+  };
+}
+
+/**
+ * Removes every row from every table in one transaction. SQLite has no
+ * TRUNCATE; DELETE is equivalent here (no AUTOINCREMENT sequences to reset).
+ * Unlike `deleteAllPersistedJobs`, this also clears `profile_cache` (the
+ * profile is re-extracted from `data/cv.md` on next load) and
+ * `telegram_chats` (a chat is re-registered on its next message).
+ */
+export function truncateAllTables(): AllTableCounts {
+  const database = getDb();
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const removed: AllTableCounts = {
+      seenJobs: run("DELETE FROM seen_jobs").changes,
+      applications: run("DELETE FROM applications").changes,
+      sentEmails: run("DELETE FROM sent_emails").changes,
+      profileCache: run("DELETE FROM profile_cache").changes,
+      telegramChats: run("DELETE FROM telegram_chats").changes,
     };
     database.exec("COMMIT");
     return removed;

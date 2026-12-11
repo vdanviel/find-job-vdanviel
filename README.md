@@ -120,14 +120,19 @@ matching the job: `data/cv/CV_PTBR.pdf` for Portuguese-language jobs and
 - **Persistent SQLite**
   - `node:sqlite`; DB at `DB_PATH`, Docker `/app/db/find-job-vdanviel.db`,
     volume `/app/db`.
-  - `seen_jobs`, `profile_cache`, `sent_emails`, `applications`.
+  - `seen_jobs`, `profile_cache`, `sent_emails`, `applications`,
+    `telegram_chats`.
   - `pruneOldSeenJobs(1)` removes `seen_jobs.viewed_at` older than one month.
     Runs at daily-routine startup, `/prune`, separate daily cron, and app
     startup. `Deno.cron` scheduled cleanup runs at `17 3 * * *`.
-  - `/delete` (with inline confirmation) removes **all** rows from `seen_jobs`,
-    `applications` and `sent_emails` in one transaction; `profile_cache` and
-    `telegram_chats` are preserved. Confirming also clears the local email
-    idempotency history, so jobs may be re-applied on the next daily run.
+  - `/delete` (with inline confirmation) purges the main SQS queue and removes
+    **all** rows from **all** tables (`seen_jobs`, `applications`,
+    `sent_emails`, `profile_cache`, `telegram_chats`) in one transaction,
+    reporting per-step failures. Confirming also clears the local email
+    idempotency history, so jobs may be re-applied on the next daily run; send
+    `/start` again afterwards to re-register the chat (the profile is
+    re-extracted from the CV on next load). Purging requires `sqs:PurgeQueue`
+    on the main queue and is subject to the AWS 60s purge cooldown.
   - Local process locks + DB uniqueness reduce duplicate sends; external side
     effects and database writes cannot be committed in one transaction with
     SMTP.
@@ -260,9 +265,9 @@ foundation-model or inference-profile resource you use.
 
 Replace `REGION`, `ACCOUNT_ID`, queue names, `MODEL_ID`, and optional
 `INFERENCE_PROFILE_ID`. Keep only the Bedrock section if `LLM_PROVIDER` is not
-`amazon-bedrock`. This policy intentionally does not include `sqs:PurgeQueue`,
-`sqs:DeleteQueue`, `sqs:CreateQueue`, `bedrock:CreateModel`, `iam:*`, or
-unrelated access.
+`amazon-bedrock`. This policy includes `sqs:PurgeQueue` on the main queue only
+(used by `/delete`); it intentionally does not include `sqs:DeleteQueue`,
+`sqs:CreateQueue`, `bedrock:CreateModel`, `iam:*`, or unrelated access.
 
 ```json
 {
@@ -277,7 +282,8 @@ unrelated access.
         "sqs:DeleteMessage",
         "sqs:ChangeMessageVisibility",
         "sqs:GetQueueAttributes",
-        "sqs:GetQueueUrl"
+        "sqs:GetQueueUrl",
+        "sqs:PurgeQueue"
       ],
       "Resource": "arn:aws:sqs:REGION:ACCOUNT_ID:find-job-vdanviel"
     },

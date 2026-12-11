@@ -3,6 +3,7 @@ import {
   closeDatabase,
   deleteAllPersistedJobs,
   get,
+  getAllTableCounts,
   getPersistedJobCounts,
   getProfileCache,
   initDatabase,
@@ -14,6 +15,7 @@ import {
   recordTelegramChat,
   run,
   saveProfileCache,
+  truncateAllTables,
 } from "../../src/db/database.ts";
 
 Deno.test("SQLite schema, seen-job history, profile cache table and one-month pruning", async () => {
@@ -104,6 +106,63 @@ Deno.test("deleteAllPersistedJobs removes all job data and preserves profile and
       seenJobs: 0,
       applications: 0,
       sentEmails: 0,
+    });
+  } finally {
+    closeDatabase();
+  }
+});
+
+Deno.test("truncateAllTables removes every row from every table", async () => {
+  // Arrange
+  closeDatabase();
+  await initDatabase(":memory:");
+  try {
+    recordSeenJob({
+      id: "job-1",
+      source: "test",
+      title: "Job 1",
+      status: "viewed",
+    });
+    recordApplication({
+      id: "app-1",
+      jobId: "job-1",
+      status: "queued",
+    });
+    recordSentEmail({
+      id: "email-1",
+      jobId: "job-1",
+      contactEmail: "hr@example.com",
+      subject: "Subject",
+    });
+    saveProfileCache("cv-hash", "{}", "heuristic");
+    recordTelegramChat(123, "private");
+
+    // Act
+    const removed = truncateAllTables();
+
+    // Assert
+    assertEquals(removed, {
+      seenJobs: 1,
+      applications: 1,
+      sentEmails: 1,
+      profileCache: 1,
+      telegramChats: 1,
+    });
+    assertEquals(getAllTableCounts(), {
+      seenJobs: 0,
+      applications: 0,
+      sentEmails: 0,
+      profileCache: 0,
+      telegramChats: 0,
+    });
+    assertEquals(getProfileCache(), null);
+    assertEquals(listKnownTelegramChatIds(), []);
+    assertEquals(truncateAllTables(), {
+      seenJobs: 0,
+      applications: 0,
+      sentEmails: 0,
+      profileCache: 0,
+      telegramChats: 0,
     });
   } finally {
     closeDatabase();

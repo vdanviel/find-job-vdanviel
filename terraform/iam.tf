@@ -24,6 +24,7 @@ data "aws_iam_policy_document" "app_user" {
       "sqs:ChangeMessageVisibility",
       "sqs:GetQueueAttributes",
       "sqs:GetQueueUrl",
+      "sqs:PurgeQueue",
     ]
 
     resources = [aws_sqs_queue.main.arn]
