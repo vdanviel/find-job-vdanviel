@@ -59,6 +59,18 @@ Deno.test("approval preview shows the CV variant for the job language", () => {
   assertStringIncludes(english, "CV_EN.pdf");
 });
 
+Deno.test("approval preview shows the company name (or fallback)", () => {
+  const rendered = formatApplicationForApproval(application());
+  assertStringIncludes(rendered, "Empresa: Example");
+
+  const noCompany = formatApplicationForApproval(
+    application("body", {
+      job: { ...application().job, company: undefined },
+    }),
+  );
+  assertStringIncludes(noCompany, "Empresa: não informada");
+});
+
 Deno.test("approval broadcast reports 0 deliveries when the bot is not running", async () => {
   // requestTelegramApproval relies on this count: with 0 deliveries it
   // settles immediately instead of waiting for a click on a prompt that

@@ -110,7 +110,9 @@ export async function processSQSMessage(
       payload: application,
     });
     await notifyTelegram(
-      `↩️ Candidatura já enviada; mensagem duplicada ignorada.\n${application.job.title} → ${recipientEmail}`,
+      `↩️ Candidatura já enviada; mensagem duplicada ignorada.\n${application.job.title} → ${recipientEmail}\nEmpresa: ${
+        application.job.company || "não informada"
+      }`,
     ).catch(() => undefined);
     return "delete";
   }
@@ -161,7 +163,9 @@ export async function processSQSMessage(
         });
         markSeenJobStatus(application.jobId, "rejected");
         await notifyTelegram(
-          `🚫 Candidatura não enviada (rejeitada ou aprovação expirada): ${application.job.title}`,
+          `🚫 Candidatura não enviada (rejeitada ou aprovação expirada): ${application.job.title}\nEmpresa: ${
+            application.job.company || "não informada"
+          }`,
         ).catch(() => undefined);
         return "delete";
       }
@@ -174,7 +178,9 @@ export async function processSQSMessage(
     }
 
     await notifyTelegram(
-      `📨 Enviando candidatura: ${application.job.title} → ${recipientEmail}`,
+      `📨 Enviando candidatura: ${application.job.title} → ${recipientEmail}\nEmpresa: ${
+        application.job.company || "não informada"
+      }`,
     ).catch(() => undefined);
     const result = await mailer.sendApplication(applicationToSend);
 
@@ -200,6 +206,7 @@ export async function processSQSMessage(
     await notifyTelegram(
       [
         `✅ Candidatura enviada: ${application.job.title}`,
+        `Empresa: ${application.job.company || "não informada"}`,
         `Destinatário: ${recipientEmail}`,
         `Assunto: ${application.subject}`,
         result.messageId ? `SMTP message id: ${result.messageId}` : "",
@@ -216,9 +223,9 @@ export async function processSQSMessage(
       payload: { application, error: formatError(error) },
     });
     await notifyTelegram(
-      `⚠️ Falha enviando candidatura; será retried se permitido.\n${application.job.title}\n${
-        formatError(error)
-      }`,
+      `⚠️ Falha enviando candidatura; será retried se permitido.\n${application.job.title}\nEmpresa: ${
+        application.job.company || "não informada"
+      }\n${formatError(error)}`,
     ).catch(() => undefined);
 
     if (error instanceof DailyEmailLimitReached) {
