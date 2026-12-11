@@ -13,6 +13,7 @@ import type { JobApplicationMessage } from "../services/queue/SQSService.ts";
 import type { SQSService } from "../services/queue/SQSService.ts";
 import { ScraperManager } from "../scrapers/ScraperManager.ts";
 import { extractContactEmails } from "../scrapers/contactExtractor.ts";
+import { filterJobsByQueryTerms } from "../scrapers/queryFilter.ts";
 import type { JobPosting } from "../scrapers/types.ts";
 import { sha256 } from "../utils/hash.ts";
 import { normalizedCoverLetterLanguage } from "../utils/language.ts";
@@ -41,6 +42,12 @@ export interface ScoredJob {
 export interface SearchCompatibleJobsOptions {
   /** Return top-scored jobs regardless of MIN_MATCH_SCORE/shouldApply (e.g. browsing by area). */
   ignoreMatchFilter?: boolean;
+  /**
+   * Match-score gate when `ignoreMatchFilter` is false; defaults to
+   * `MIN_MATCH_SCORE` from the environment. Also drives the evaluation
+   * threshold so sanitized/heuristic `shouldApply` uses the same value.
+   */
+  minMatchScore?: number;
   /** Skip per-job contact-page fetches (enrichContactEmails) in the evaluation loop. */
   skipContactEnrichment?: boolean;
   /** Skip recording evaluated jobs as seen when false (e.g. /positions browsing must not pollute seen_jobs). */
@@ -385,7 +392,7 @@ export async function evaluateJobAdherence(
   job: JobPosting,
   minMatchScore = env.MIN_MATCH_SCORE,
 ): Promise<JobEvaluation> {
-  const fallback = heuristicEvaluation(profile, job);
+  const fallback = heuristicEvaluation(profile, job, minMatchScore);
   if (!llm) return fallback;
 
   try {
@@ -510,10 +517,15 @@ export async function searchCompatibleJobs(
     if (!(error instanceof Deno.errors.NotFound)) throw error;
   }
 
-  const scraped = await scraperManager.searchForProfile(
-    profile,
+  // ScraperManager already applies the literal term filter before its limit
+  // slice; re-applying here keeps the guarantee for injected managers too.
+  const scraped = filterJobsByQueryTerms(
+    await scraperManager.searchForProfile(
+      profile,
+      query,
+      Math.max(limit * 3, limit),
+    ),
     query,
-    Math.max(limit * 3, limit),
   );
   const maxEvaluations = options.maxEvaluations;
   const jobsToEvaluate = typeof maxEvaluations === "number"
@@ -523,16 +535,27 @@ export async function searchCompatibleJobs(
         score: heuristicEvaluation(profile, job).matchScore,
       }))
       .sort((a, b) => {
-        if (!options.recentFirst) return b.score - a.score;
+        const byScore = b.score - a.score;
+        if (!options.recentFirst) return byScore;
+        // Gated searches (bare /positions) must spend the evaluation budget
+        // on the most profile-relevant jobs; recency only breaks heuristic
+        // ties here and still decides the final display order below.
+        // Browsing searches (ignoreMatchFilter) keep the recency cap.
+        if (!options.ignoreMatchFilter) {
+          return byScore !== 0 ? byScore : compareJobsByRecency(a.job, b.job);
+        }
         const byRecency = compareJobsByRecency(a.job, b.job);
-        return byRecency !== 0 ? byRecency : b.score - a.score;
+        return byRecency !== 0 ? byRecency : byScore;
       })
       .slice(0, Math.max(0, maxEvaluations))
       .map(({ job }) => job)
     : options.recentFirst
     ? [...scraped].sort(compareJobsByRecency)
     : scraped;
-  const minMatchScore = Math.max(0, Math.min(100, env.MIN_MATCH_SCORE));
+  const minMatchScore = Math.max(
+    0,
+    Math.min(100, options.minMatchScore ?? env.MIN_MATCH_SCORE),
+  );
 
   // Bounded-concurrency evaluation (was a sequential LLM call per job).
   let acceptedCount = 0;
@@ -669,6 +692,7 @@ export function sanitizeEvaluation(
 export function heuristicEvaluation(
   profile: CandidateProfile,
   job: JobPosting,
+  minMatchScore = env.MIN_MATCH_SCORE,
 ): JobEvaluation {
   const jobText = `${job.title}\n${job.description}\n${
     (job.tags ?? []).join(" ")
@@ -695,7 +719,7 @@ export function heuristicEvaluation(
   const jobLanguage = inferJobLanguage(job);
   return {
     matchScore,
-    shouldApply: matchScore >= env.MIN_MATCH_SCORE,
+    shouldApply: matchScore >= minMatchScore,
     matchReasons: hits.slice(0, 8).map((term) =>
       `Matches profile term: ${term}`
     ),

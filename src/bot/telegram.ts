@@ -624,7 +624,9 @@ function registerHandlers(telegram: Bot): void {
     if (term) {
       await runPositionsAndReply(ctx, term, term, true);
     } else {
-      await runPositionsAndReply(ctx, "", "vagas do seu perfil", true);
+      // Bare /positions is the profile shortlist: keep the MIN_MATCH_SCORE
+      // gate on. Term/area browsing above stays ungated.
+      await runPositionsAndReply(ctx, "", "vagas do seu perfil", false);
     }
   });
 

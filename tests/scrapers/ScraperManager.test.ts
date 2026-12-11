@@ -195,6 +195,48 @@ Deno.test("search caches identical queries within the TTL", async () => {
   assertEquals(third.length, 1);
 });
 
+// Objective: an explicit query term keeps only jobs mentioning it, even
+// when the scraper returns non-matching jobs first.
+Deno.test("search filters jobs by the explicit query term", async () => {
+  // Arrange
+  const manager = new ScraperManager([
+    {
+      name: "termFilterStub",
+      source: "test",
+      search: async () => [
+        job({
+          id: "python",
+          title: "Python Developer",
+          description: "Django role",
+          url: "https://company.com/jobs/python",
+        }),
+        job({
+          id: "js-full",
+          title: "Frontend Developer",
+          description: "JavaScript React role",
+          url: "https://company.com/jobs/js-full",
+        }),
+        job({
+          id: "js-alias",
+          title: "JS Engineer",
+          description: "Node services role",
+          url: "https://company.com/jobs/js-alias",
+        }),
+      ],
+    },
+  ]);
+
+  // Act
+  const result = await manager.search({
+    keywords: ["term-filter-unique"],
+    query: "Javascript",
+    limit: 10,
+  });
+
+  // Assert
+  assertEquals(result.map((job) => job.id), ["js-full", "js-alias"]);
+});
+
 Deno.test("filters blocked contact emails", () => {
   const result = normalizeAndDedupeJobs([
     job({

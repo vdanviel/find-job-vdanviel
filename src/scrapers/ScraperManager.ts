@@ -20,6 +20,7 @@ import { scrapeKenoby } from "./kenoby.ts";
 import { scrapeLever } from "./lever.ts";
 import { scrapePandape } from "./pandape.ts";
 import { scrapeProgramathor } from "./programathor.ts";
+import { filterJobsByQueryTerms } from "./queryFilter.ts";
 import { scrapeRecruitee } from "./recruitee.ts";
 import { scrapeRemoteOK } from "./remoteok.ts";
 import { scrapeRemotive } from "./remotive.ts";
@@ -112,15 +113,19 @@ export class ScraperManager {
     );
     let result: JobPosting[];
     try {
-      result = normalizeAndDedupeJobs(jobs, query).slice(0, limit);
+      result = normalizeAndDedupeJobs(jobs, query);
     } catch (error) {
       console.warn(
         `[scrapers] normalize failed: ${
           formatError(error)
         }; returning unnormalized jobs.`,
       );
-      result = jobs.slice(0, limit);
+      result = jobs;
     }
+    // An explicit search term must literally appear in the job; scrapers
+    // match over the whole profile keyword pool, so filter centrally here,
+    // before the limit slice can crowd matching jobs out.
+    result = filterJobsByQueryTerms(result, query.query).slice(0, limit);
     if (cacheKey) {
       pruneExpiredCacheEntries();
       scraperResultCache.set(cacheKey, {

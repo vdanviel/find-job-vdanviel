@@ -27,6 +27,7 @@ import {
   clearScraperCache,
   ScraperManager,
 } from "../../src/scrapers/ScraperManager.ts";
+import { jobMatchesQueryTerms } from "../../src/scrapers/queryFilter.ts";
 import type { JobPosting, Scraper } from "../../src/scrapers/types.ts";
 import {
   type CandidateProfile,
@@ -264,7 +265,7 @@ Deno.test("searchCompatibleJobs returns jobs ignoring filter", async () => {
   const results = await searchCompatibleJobs(
     testProfile,
     null,
-    "backend",
+    "",
     10,
     manager,
     {
@@ -290,7 +291,7 @@ Deno.test("searchCompatibleJobs maxEvaluations caps evaluated jobs", async () =>
   const results = await searchCompatibleJobs(
     testProfile,
     null,
-    "backend",
+    "",
     10,
     manager,
     {
@@ -348,7 +349,7 @@ Deno.test("searchCompatibleJobs recentFirst orders by postedAt descending", asyn
   const results = await searchCompatibleJobs(
     testProfile,
     llm,
-    "backend",
+    "",
     10,
     manager,
     {
@@ -394,7 +395,7 @@ Deno.test("searchCompatibleJobs recentFirst puts undated jobs last, score breaks
   const results = await searchCompatibleJobs(
     testProfile,
     llm,
-    "backend",
+    "",
     10,
     manager,
     {
@@ -437,7 +438,7 @@ Deno.test("searchCompatibleJobs recentFirst caps evaluations to most recent jobs
   const results = await searchCompatibleJobs(
     testProfile,
     fakeLlm(50, true),
-    "backend",
+    "",
     10,
     manager,
     {
@@ -472,7 +473,7 @@ Deno.test("searchCompatibleJobs without recentFirst orders by match score", asyn
   const results = await searchCompatibleJobs(
     testProfile,
     llm,
-    "backend",
+    "",
     10,
     manager,
     {
@@ -487,6 +488,134 @@ Deno.test("searchCompatibleJobs without recentFirst orders by match score", asyn
     "fake-job-2",
     "fake-job-1",
   ]);
+});
+
+// Objective: literal query matching is accent-insensitive, knows the
+// javascript/js alias, and ignores generic listing words in the query.
+Deno.test("jobMatchesQueryTerms matches the literal term and js alias", () => {
+  const jsJob: JobPosting = {
+    ...fakeJob(1),
+    title: "Frontend Developer",
+    description: "React and JS role",
+  };
+  const pythonJob: JobPosting = {
+    ...fakeJob(2),
+    title: "Python Developer",
+    description: "Django role",
+  };
+
+  assert(jobMatchesQueryTerms(jsJob, "Javascript"));
+  assert(jobMatchesQueryTerms(jsJob, "vagas de javascript"));
+  assertEquals(jobMatchesQueryTerms(pythonJob, "Javascript"), false);
+  assertEquals(jobMatchesQueryTerms(pythonJob, ""), true);
+});
+
+// Objective: a term search returns only jobs mentioning the term, even when
+// non-matching jobs are more recent.
+Deno.test("searchCompatibleJobs with a term returns only matching jobs", async () => {
+  // Arrange
+  const jsJob: JobPosting = {
+    ...fakeJob(11, "2026-12-01T10:00:00.000Z"), // oldest
+    title: "Frontend Developer",
+    description: "JavaScript and React role",
+  };
+  const pythonJob: JobPosting = {
+    ...fakeJob(12, "2026-12-10T10:00:00.000Z"), // newest
+    title: "Python Developer",
+    description: "Django role",
+  };
+  const manager = fakeScraperManager([
+    jsJob,
+    pythonJob,
+    fakeJob(13, "2026-12-05T10:00:00.000Z"),
+  ]);
+
+  // Act
+  const results = await searchCompatibleJobs(
+    testProfile,
+    null,
+    "Javascript",
+    10,
+    manager,
+    {
+      ignoreMatchFilter: true,
+      skipContactEnrichment: true,
+      recordSeen: false,
+      recentFirst: true,
+      maxEvaluations: 50,
+    },
+  );
+
+  // Assert
+  assertEquals(results.map((result) => result.job.id), ["fake-job-11"]);
+});
+
+// Objective: gated searches return only jobs scoring at or above the
+// explicit minMatchScore threshold.
+Deno.test("searchCompatibleJobs gated returns only jobs above minMatchScore", async () => {
+  // Arrange
+  const manager = fakeScraperManager([fakeJob(21), fakeJob(22)]);
+  const llm = fakeLlmSequence([
+    { matchScore: 20, shouldApply: true },
+    { matchScore: 90, shouldApply: true },
+  ]);
+
+  // Act
+  const results = await searchCompatibleJobs(
+    testProfile,
+    llm,
+    "",
+    10,
+    manager,
+    {
+      skipContactEnrichment: true,
+      recordSeen: false,
+      minMatchScore: 50,
+    },
+  );
+
+  // Assert
+  assertEquals(results.map((result) => result.job.id), ["fake-job-22"]);
+  assertEquals(results[0].evaluation.matchScore, 90);
+});
+
+// Objective: gated recentFirst searches spend the evaluation cap on the
+// most profile-relevant jobs, so a relevant older job is not crowded out
+// by newer irrelevant ones (contrast with the browsing cap test above).
+Deno.test("searchCompatibleJobs gated recentFirst evaluates most relevant jobs", async () => {
+  // Arrange — same shape as the browsing cap test: oldest is the only
+  // profile match; newer ones are irrelevant.
+  const oldestRelevant: JobPosting = {
+    ...fakeJob(1, "2026-12-01T10:00:00.000Z"),
+    title: "Backend Developer",
+    description:
+      "Backend role with TypeScript and Node, English communication.",
+  };
+  const manager = fakeScraperManager([
+    oldestRelevant,
+    fakeJob(2, "2026-12-10T10:00:00.000Z"),
+    fakeJob(3, "2026-12-05T10:00:00.000Z"),
+  ]);
+
+  // Act — no ignoreMatchFilter: bare /positions mode (MIN_MATCH_SCORE gate).
+  const results = await searchCompatibleJobs(
+    testProfile,
+    null,
+    "",
+    10,
+    manager,
+    {
+      skipContactEnrichment: true,
+      recordSeen: false,
+      recentFirst: true,
+      maxEvaluations: 2,
+    },
+  );
+
+  // Assert — the relevant oldest job was evaluated and passes the gate;
+  // the irrelevant newer jobs fall below it.
+  assertEquals(results.map((result) => result.job.id), ["fake-job-1"]);
+  assert(results[0].evaluation.matchScore >= 10);
 });
 
 // Objective: evaluation sends an explicit output-token limit and instructs
