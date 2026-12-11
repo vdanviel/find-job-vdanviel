@@ -83,7 +83,6 @@ export async function scrapeHimalayas(
       });
       const payload = await fetchJson<unknown>(url, {
         headers,
-        timeoutMs: 30_000,
       });
       rawJobs.push(
         ...listJobs(payload)

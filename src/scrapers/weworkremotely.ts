@@ -12,7 +12,7 @@ export async function scrapeWeWorkRemotely(
 ): Promise<JobPosting[]> {
   const limit = Math.max(1, Math.min(query.limit ?? 50, 100));
   try {
-    const xml = await fetchText(WWR_RSS, { timeoutMs: 30_000 });
+    const xml = await fetchText(WWR_RSS);
     const rawJobs: RawJobInput[] = parseRSSItems(xml).slice(0, limit * 3).map(
       (item) => {
         const { company, title } = splitCompanyTitle(item.title);

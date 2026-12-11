@@ -24,9 +24,10 @@ export async function scrapeArbeitnow(
 ): Promise<JobPosting[]> {
   const limit = Math.max(1, Math.min(query.limit ?? 50, 100));
   try {
-    const response = await fetchJson<{ data?: ArbeitnowJob[] }>(ARBEITNOW_API, {
-      timeoutMs: 30_000,
-    });
+    const response = await fetchJson<{ data?: ArbeitnowJob[] }>(
+      ARBEITNOW_API,
+      {},
+    );
     const rawJobs: RawJobInput[] = (response.data ?? []).slice(0, limit * 3)
       .map((job) => ({
         source: "arbeitnow",

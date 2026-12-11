@@ -1,4 +1,5 @@
 import type { JobPosting, RawJobInput, ScraperQuery } from "./types.ts";
+import { mapWithConcurrency, scraperConcurrency } from "./concurrency.ts";
 import { makeJobs } from "./job.ts";
 import { extractContactEmails } from "./contactExtractor.ts";
 import { fetchJson } from "../utils/http.ts";
@@ -78,8 +79,10 @@ export async function scrapeTeamtailor(
   const hosts = envHosts.length ? envHosts : DEFAULT_TEAMTAILOR_HOSTS;
   const perHost = Math.max(1, Math.ceil(limit / hosts.length));
 
-  const settled = await Promise.allSettled(
-    hosts.map((host) => scrapeHost(host, query, perHost)),
+  const settled = await mapWithConcurrency(
+    hosts,
+    scraperConcurrency(),
+    (host) => scrapeHost(host, query, perHost),
   );
   const jobs = settled.flatMap((result) =>
     result.status === "fulfilled" ? result.value : []
@@ -100,9 +103,7 @@ async function scrapeHost(
       pageUrl && page < MAX_PAGES_PER_HOST && rawJobs.length < perHost * 3;
       page++
     ) {
-      const payload: unknown = await fetchJson<unknown>(pageUrl, {
-        timeoutMs: 30_000,
-      });
+      const payload: unknown = await fetchJson<unknown>(pageUrl, {});
       if (!isRecord(payload) || !Array.isArray(payload.items)) break;
       rawJobs.push(
         ...payload.items

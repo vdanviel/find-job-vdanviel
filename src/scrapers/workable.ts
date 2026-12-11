@@ -71,7 +71,7 @@ export async function scrapeWorkable(
         query: keyword || undefined,
         limit: perKeyword,
       });
-      const payload = await fetchJson<unknown>(url, { timeoutMs: 30_000 });
+      const payload = await fetchJson<unknown>(url);
       rawJobs.push(
         ...listJobs(payload)
           .map((job) => normalizeWorkableJob(job))

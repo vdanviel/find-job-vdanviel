@@ -1,4 +1,5 @@
 import type { JobPosting, RawJobInput, ScraperQuery } from "./types.ts";
+import { mapWithConcurrency, scraperConcurrency } from "./concurrency.ts";
 import { makeJobs } from "./job.ts";
 import { extractContactEmails } from "./contactExtractor.ts";
 import { fetchJson } from "../utils/http.ts";
@@ -71,8 +72,10 @@ export async function scrapeRecruitee(
     : DEFAULT_RECRUITEE_COMPANIES;
   const perCompany = Math.max(1, Math.ceil(limit / companies.length));
 
-  const settled = await Promise.allSettled(
-    companies.map((company) => scrapeCompany(company, query, perCompany)),
+  const settled = await mapWithConcurrency(
+    companies,
+    scraperConcurrency(),
+    (company) => scrapeCompany(company, query, perCompany),
   );
   const jobs = settled.flatMap((result) =>
     result.status === "fulfilled" ? result.value : []
@@ -87,7 +90,7 @@ async function scrapeCompany(
 ): Promise<JobPosting[]> {
   try {
     const url = `https://${companySlug}.recruitee.com/api/offers/`;
-    const payload = await fetchJson<unknown>(url, { timeoutMs: 30_000 });
+    const payload = await fetchJson<unknown>(url);
     if (!isRecord(payload) || !Array.isArray(payload.offers)) return [];
     const rawJobs = payload.offers
       .map((raw) => normalizeRecruiteeJob(raw, companySlug))

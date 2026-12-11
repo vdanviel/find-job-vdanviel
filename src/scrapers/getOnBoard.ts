@@ -91,7 +91,7 @@ export async function scrapeGetOnBoard(
         per_page: Math.min(100, perKeyword * 3),
         page: 1,
       }) + "&expand[]=company";
-      const payload = await fetchJson<unknown>(url, { timeoutMs: 30_000 });
+      const payload = await fetchJson<unknown>(url);
       rawJobs.push(
         ...listJobs(payload)
           .map((job) => normalizeGetOnBoardJob(job))

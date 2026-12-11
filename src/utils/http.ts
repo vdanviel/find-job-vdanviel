@@ -13,7 +13,8 @@ export async function fetchWithTimeout(
   url: string,
   options: FetchOptions = {},
 ): Promise<Response> {
-  const { timeoutMs = 25_000, headers, ...init } = options;
+  // No implicit timeout: callers opt in via timeoutMs when they want a bound.
+  const { timeoutMs, headers, ...init } = options;
   const response = await fetch(url, {
     ...init,
     headers: {
@@ -22,7 +23,8 @@ export async function fetchWithTimeout(
         "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7",
       ...headers,
     },
-    signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+    signal: init.signal ??
+      (timeoutMs !== undefined ? AbortSignal.timeout(timeoutMs) : undefined),
   });
   return response;
 }

@@ -32,7 +32,6 @@ export async function scrapeGupy(query: ScraperQuery): Promise<JobPosting[]> {
       });
       const response = await fetchJson<unknown>(url, {
         headers: { Referer: "https://portal.gupy.io/" },
-        timeoutMs: 30_000,
       });
       rawJobs.push(
         ...extractGupyJobs(response).map((job) => normalizeGupyJob(job)).filter(

@@ -1,4 +1,5 @@
 import type { JobPosting, RawJobInput, ScraperQuery } from "./types.ts";
+import { mapWithConcurrency, scraperConcurrency } from "./concurrency.ts";
 import { makeJobs } from "./job.ts";
 import { extractContactEmails } from "./contactExtractor.ts";
 import { fetchJson, queryUrl } from "../utils/http.ts";
@@ -83,8 +84,10 @@ export async function scrapeSmartRecruiters(
     : DEFAULT_SMARTRECRUITERS_COMPANIES;
   const perCompany = Math.max(1, Math.ceil(limit / companies.length));
 
-  const settled = await Promise.allSettled(
-    companies.map((company) => scrapeCompany(company, query, perCompany)),
+  const settled = await mapWithConcurrency(
+    companies,
+    scraperConcurrency(),
+    (company) => scrapeCompany(company, query, perCompany),
   );
   const jobs = settled.flatMap((result) =>
     result.status === "fulfilled" ? result.value : []
@@ -106,9 +109,7 @@ async function scrapeCompany(
       `${SMARTRECRUITERS_API}/${encodeURIComponent(companyId)}/postings`,
       { q: keyword || undefined, limit: 100, offset: 0 },
     );
-    const listPayload = await fetchJson<unknown>(listUrl, {
-      timeoutMs: 30_000,
-    });
+    const listPayload = await fetchJson<unknown>(listUrl, {});
     const listed = listPostings(listPayload)
       .map((raw) => normalizeSmartRecruitersJob(raw, companyId))
       .filter((job): job is RawJobInput => job !== null);
@@ -123,9 +124,7 @@ async function scrapeCompany(
           const detailUrl = `${SMARTRECRUITERS_API}/${
             encodeURIComponent(companyId)
           }/postings/${job.sourceId}`;
-          const detailPayload = await fetchJson<unknown>(detailUrl, {
-            timeoutMs: 30_000,
-          });
+          const detailPayload = await fetchJson<unknown>(detailUrl, {});
           return normalizeSmartRecruitersJob(detailPayload, companyId) ?? job;
         } catch {
           return job;

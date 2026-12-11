@@ -30,7 +30,6 @@ export async function scrapeRemoteOK(
   try {
     const response = await fetchJson<Array<RemoteOKJob | { legal: string }>>(
       REMOTEOK_API,
-      { timeoutMs: 30_000 },
     );
     const rawJobs: RawJobInput[] = response
       .filter((item): item is RemoteOKJob =>

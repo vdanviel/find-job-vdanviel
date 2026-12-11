@@ -1,4 +1,5 @@
 import type { JobPosting, RawJobInput, ScraperQuery } from "./types.ts";
+import { mapWithConcurrency, scraperConcurrency } from "./concurrency.ts";
 import { makeJobs } from "./job.ts";
 import { extractContactEmails } from "./contactExtractor.ts";
 import { extractJSONLD } from "./html.ts";
@@ -67,8 +68,10 @@ export async function scrapeBreezyHr(
     : DEFAULT_BREEZY_COMPANIES;
   const perCompany = Math.max(1, Math.ceil(limit / companies.length));
 
-  const settled = await Promise.allSettled(
-    companies.map((company) => scrapeCompany(company, query, perCompany)),
+  const settled = await mapWithConcurrency(
+    companies,
+    scraperConcurrency(),
+    (company) => scrapeCompany(company, query, perCompany),
   );
   const jobs = settled.flatMap((result) =>
     result.status === "fulfilled" ? result.value : []
@@ -83,7 +86,7 @@ async function scrapeCompany(
 ): Promise<JobPosting[]> {
   try {
     const url = `https://${companySlug}.breezy.hr/json`;
-    const payload = await fetchJson<unknown>(url, { timeoutMs: 30_000 });
+    const payload = await fetchJson<unknown>(url);
     if (!Array.isArray(payload)) return [];
     const rawJobs = payload
       .map((raw) => normalizeBreezyJob(raw, companySlug))
@@ -107,7 +110,7 @@ async function scrapeCompany(
 
 async function enrichFromDetail(job: RawJobInput): Promise<RawJobInput> {
   try {
-    const html = await fetchText(job.url, { timeoutMs: 30_000 });
+    const html = await fetchText(job.url);
     for (const entry of extractJSONLD(html)) {
       if (!isRecord(entry) || entry["@type"] !== "JobPosting") continue;
       const description = stripHtml(cleanText(entry.description));

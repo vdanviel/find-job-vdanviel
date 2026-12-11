@@ -49,9 +49,7 @@ export async function scrapeWorkingNomads(
 ): Promise<JobPosting[]> {
   const limit = Math.max(1, Math.min(query.limit ?? 50, 100));
   try {
-    const payload = await fetchJson<unknown>(WORKINGNOMADS_API, {
-      timeoutMs: 30_000,
-    });
+    const payload = await fetchJson<unknown>(WORKINGNOMADS_API, {});
     if (!Array.isArray(payload)) return [];
     const rawJobs = payload
       .slice(0, limit * 3)

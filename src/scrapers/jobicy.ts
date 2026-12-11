@@ -45,9 +45,7 @@ export async function scrapeJobicy(query: ScraperQuery): Promise<JobPosting[]> {
   });
 
   try {
-    const response = await fetchJson<{ jobs?: JobicyJob[] }>(url, {
-      timeoutMs: 30_000,
-    });
+    const response = await fetchJson<{ jobs?: JobicyJob[] }>(url, {});
     const rawJobs: RawJobInput[] = (response.jobs ?? []).slice(0, limit).map((
       job,
     ) => ({

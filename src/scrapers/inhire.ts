@@ -1,4 +1,5 @@
 import type { JobPosting, RawJobInput, ScraperQuery } from "./types.ts";
+import { mapWithConcurrency, scraperConcurrency } from "./concurrency.ts";
 import { makeJobs } from "./job.ts";
 import { extractContactEmails } from "./contactExtractor.ts";
 import { fetchJson } from "../utils/http.ts";
@@ -62,8 +63,10 @@ export async function scrapeInhire(
   const tenants = envTenants.length ? envTenants : DEFAULT_INHIRE_TENANTS;
   const perTenant = Math.max(1, Math.ceil(limit / tenants.length));
 
-  const settled = await Promise.allSettled(
-    tenants.map((tenant) => scrapeTenant(tenant, query, perTenant)),
+  const settled = await mapWithConcurrency(
+    tenants,
+    scraperConcurrency(),
+    (tenant) => scrapeTenant(tenant, query, perTenant),
   );
   const jobs = settled.flatMap((result) =>
     result.status === "fulfilled" ? result.value : []
@@ -79,7 +82,6 @@ async function scrapeTenant(
   try {
     const payload = await fetchJson<unknown>(INHIRE_API, {
       headers: { "X-Tenant": tenantSlug },
-      timeoutMs: 30_000,
     });
     if (!isRecord(payload) || !Array.isArray(payload.jobsPage)) return [];
     const tenantName = cleanText(payload.tenantName);

@@ -1,4 +1,5 @@
 import type { JobPosting, RawJobInput, ScraperQuery } from "./types.ts";
+import { mapWithConcurrency, scraperConcurrency } from "./concurrency.ts";
 import { makeJobs } from "./job.ts";
 import { extractContactEmails } from "./contactExtractor.ts";
 import { fetchJson } from "../utils/http.ts";
@@ -82,8 +83,10 @@ export async function scrapeLever(
     : DEFAULT_LEVER_COMPANIES;
   const perCompany = Math.max(1, Math.ceil(limit / companies.length));
 
-  const settled = await Promise.allSettled(
-    companies.map((company) => scrapeCompany(company, query, perCompany)),
+  const settled = await mapWithConcurrency(
+    companies,
+    scraperConcurrency(),
+    (company) => scrapeCompany(company, query, perCompany),
   );
   const jobs = settled.flatMap((result) =>
     result.status === "fulfilled" ? result.value : []
@@ -98,7 +101,7 @@ async function scrapeCompany(
 ): Promise<JobPosting[]> {
   try {
     const url = `${LEVER_API}/${encodeURIComponent(company)}?mode=json`;
-    const payload = await fetchJson<unknown>(url, { timeoutMs: 30_000 });
+    const payload = await fetchJson<unknown>(url);
     if (!Array.isArray(payload)) return [];
     const rawJobs = payload
       .map((raw) => normalizeLeverJob(raw, company))

@@ -87,7 +87,7 @@ export async function scrapeFourDayWeek(
         limit: Math.min(100, perKeyword * 2),
         sort: "date",
       });
-      const payload = await fetchJson<unknown>(url, { timeoutMs: 30_000 });
+      const payload = await fetchJson<unknown>(url);
       rawJobs.push(
         ...listJobs(payload)
           .map((job) => normalizeFourDayWeekJob(job))

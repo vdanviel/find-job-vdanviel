@@ -68,7 +68,6 @@ export async function scrapeGitHubBrasil(
       }&sort=created&order=desc&per_page=${perRepo}`;
       const response = await fetchJson<GitHubSearchResponse>(url, {
         headers,
-        timeoutMs: 30_000,
       });
       for (const issue of response.items ?? []) {
         const title = cleanText(issue.title);

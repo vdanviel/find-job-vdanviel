@@ -1,4 +1,5 @@
 import type { JobPosting, RawJobInput, ScraperQuery } from "./types.ts";
+import { mapWithConcurrency, scraperConcurrency } from "./concurrency.ts";
 import { makeJobs } from "./job.ts";
 import { extractContactEmails } from "./contactExtractor.ts";
 import { fetchJson } from "../utils/http.ts";
@@ -86,8 +87,10 @@ export async function scrapeAshby(
   const boards = envBoards.length ? envBoards : DEFAULT_ASHBY_BOARDS;
   const perBoard = Math.max(1, Math.ceil(limit / boards.length));
 
-  const settled = await Promise.allSettled(
-    boards.map((board) => scrapeBoard(board, query, perBoard)),
+  const settled = await mapWithConcurrency(
+    boards,
+    scraperConcurrency(),
+    (board) => scrapeBoard(board, query, perBoard),
   );
   const jobs = settled.flatMap((result) =>
     result.status === "fulfilled" ? result.value : []
@@ -104,7 +107,7 @@ async function scrapeBoard(
     const url = `${ASHBY_API}/${
       encodeURIComponent(board)
     }?includeCompensation=true`;
-    const payload = await fetchJson<unknown>(url, { timeoutMs: 30_000 });
+    const payload = await fetchJson<unknown>(url);
     if (!isRecord(payload) || !Array.isArray(payload.jobs)) return [];
     const rawJobs = payload.jobs
       .map((raw) => normalizeAshbyJob(raw, board))

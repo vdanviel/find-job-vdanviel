@@ -47,7 +47,7 @@ export async function scrapeTrampos(
     const collected: RawJobInput[] = [];
     for (let page = 1; page <= MAX_PAGES; page++) {
       const url = queryUrl(TRAMPOS_API, { page });
-      const payload = await fetchJson<unknown>(url, { timeoutMs: 30_000 });
+      const payload = await fetchJson<unknown>(url);
       if (!Array.isArray(payload) || !payload.length) break;
       collected.push(
         ...payload
@@ -71,7 +71,7 @@ export async function scrapeTrampos(
 
 async function enrichFromDetail(job: RawJobInput): Promise<RawJobInput> {
   try {
-    const html = await fetchText(job.url, { timeoutMs: 30_000 });
+    const html = await fetchText(job.url);
     for (const entry of extractJSONLD(html)) {
       if (!isRecord(entry) || entry["@type"] !== "JobPosting") continue;
       const description = stripHtml(cleanText(entry.description));

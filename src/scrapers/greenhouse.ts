@@ -1,4 +1,5 @@
 import type { JobPosting, RawJobInput, ScraperQuery } from "./types.ts";
+import { mapWithConcurrency, scraperConcurrency } from "./concurrency.ts";
 import { makeJobs } from "./job.ts";
 import { extractContactEmails } from "./contactExtractor.ts";
 import { fetchJson } from "../utils/http.ts";
@@ -106,8 +107,10 @@ export async function scrapeGreenhouse(
   const boards = envBoards.length ? envBoards : DEFAULT_GREENHOUSE_BOARDS;
   const perBoard = Math.max(1, Math.ceil(limit / boards.length));
 
-  const settled = await Promise.allSettled(
-    boards.map((board) => scrapeBoard(board, query, perBoard)),
+  const settled = await mapWithConcurrency(
+    boards,
+    scraperConcurrency(),
+    (board) => scrapeBoard(board, query, perBoard),
   );
   const jobs = settled.flatMap((result) =>
     result.status === "fulfilled" ? result.value : []
@@ -124,9 +127,7 @@ async function scrapeBoard(
     // Phase 1: list without content (avoids MBs of HTML for the whole board),
     // keyword-filter on title/location/company, then take a per-board slice.
     const listUrl = `${GREENHOUSE_API}/${board}/jobs?content=false`;
-    const listPayload = await fetchJson<unknown>(listUrl, {
-      timeoutMs: 30_000,
-    });
+    const listPayload = await fetchJson<unknown>(listUrl, {});
     const listed = listJobs(listPayload)
       .map((raw) => normalizeGreenhouseJob(raw, board))
       .filter((job): job is RawJobInput => job !== null);
@@ -140,9 +141,7 @@ async function scrapeBoard(
         try {
           const detailUrl =
             `${GREENHOUSE_API}/${board}/jobs/${job.sourceId}?content=true`;
-          const detailPayload = await fetchJson<unknown>(detailUrl, {
-            timeoutMs: 30_000,
-          });
+          const detailPayload = await fetchJson<unknown>(detailUrl, {});
           return normalizeGreenhouseJob(detailPayload, board) ?? job;
         } catch {
           return job;

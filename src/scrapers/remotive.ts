@@ -29,9 +29,7 @@ export async function scrapeRemotive(
   const url = queryUrl(REMOTIVE_API, { search: keyword || undefined, limit });
 
   try {
-    const response = await fetchJson<{ jobs?: RemotiveJob[] }>(url, {
-      timeoutMs: 30_000,
-    });
+    const response = await fetchJson<{ jobs?: RemotiveJob[] }>(url, {});
     const rawJobs: RawJobInput[] = (response.jobs ?? []).slice(0, limit).map((
       job,
     ) => ({

@@ -66,7 +66,6 @@ async function braveSearch(
   }&count=${count}`;
   const response = await fetchWithTimeout(url, {
     headers: { Accept: "application/json", "X-Subscription-Token": apiKey },
-    timeoutMs: 30_000,
   });
   if (!response.ok) {
     throw new Error(
@@ -110,7 +109,6 @@ async function tavilySearch(
       include_answer: false,
       include_raw_content: false,
     }),
-    timeoutMs: 30_000,
   });
   if (!response.ok) {
     throw new Error(
@@ -156,7 +154,6 @@ async function customTemplateSearch(
       Accept: "application/json,text/html;q=0.8",
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     },
-    timeoutMs: 30_000,
   });
   if (!response.ok) {
     throw new Error(
@@ -222,55 +219,71 @@ async function scrapeSearchResults(
   const uniqueResults = uniq(results.map((result) => result.url)).slice(0, 50);
   const output: JobPosting[] = [];
 
-  for (const url of uniqueResults) {
-    const result = results.find((item) => item.url === url)!;
-    try {
-      const response = await fetchWithTimeout(url, { timeoutMs: 30_000 });
-      if (response.ok) {
-        const html = await response.text();
-        const description = extractMainText(html) || result.description || "";
-        const contactEmails = extractContactEmails(
-          description,
-          html,
-          result.description ?? "",
-          url,
-        );
-        const job = await makeJob({
-          source: "web-search",
-          title: extractTitle(html) || result.title,
-          description,
-          url,
-          applyUrl: url,
-          contactEmails,
-          remote: /remote|remoto|remota/i.test(
-            `${result.title} ${description}`,
-          ),
-          postedAt: result.publishedAt,
-          raw: result,
-        });
-        if (job) output.push(job);
-        continue;
-      }
-    } catch {
-      // Keep indexed snippets when a target site blocks scraping.
-    }
-
-    const snippetJob = await makeJob({
-      source: "web-search",
-      title: result.title,
-      description: result.description ?? "",
-      url,
-      contactEmails: extractContactEmails(
-        result.description ?? "",
-        result.title,
-        url,
+  // Fetch result pages in small parallel batches (was fully sequential,
+  // which let this one scraper stall the whole search for minutes).
+  const batchSize = 5;
+  for (let i = 0; i < uniqueResults.length; i += batchSize) {
+    const batch = uniqueResults.slice(i, i + batchSize);
+    const settled = await Promise.allSettled(
+      batch.map((url) =>
+        scrapeSearchResult(results.find((item) => item.url === url)!, url)
       ),
-      postedAt: result.publishedAt,
-      raw: result,
-    });
-    if (snippetJob) output.push(snippetJob);
+    );
+    for (const result of settled) {
+      if (result.status === "fulfilled" && result.value) {
+        output.push(result.value);
+      }
+    }
   }
   return output;
+}
+
+async function scrapeSearchResult(
+  result: WebSearchResult,
+  url: string,
+): Promise<JobPosting | null> {
+  try {
+    const response = await fetchWithTimeout(url);
+    if (response.ok) {
+      const html = await response.text();
+      const description = extractMainText(html) || result.description || "";
+      const contactEmails = extractContactEmails(
+        description,
+        html,
+        result.description ?? "",
+        url,
+      );
+      return await makeJob({
+        source: "web-search",
+        title: extractTitle(html) || result.title,
+        description,
+        url,
+        applyUrl: url,
+        contactEmails,
+        remote: /remote|remoto|remota/i.test(
+          `${result.title} ${description}`,
+        ),
+        postedAt: result.publishedAt,
+        raw: result,
+      });
+    }
+  } catch {
+    // Keep indexed snippets when a target site blocks scraping.
+  }
+
+  return await makeJob({
+    source: "web-search",
+    title: result.title,
+    description: result.description ?? "",
+    url,
+    contactEmails: extractContactEmails(
+      result.description ?? "",
+      result.title,
+      url,
+    ),
+    postedAt: result.publishedAt,
+    raw: result,
+  });
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

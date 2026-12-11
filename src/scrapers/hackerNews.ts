@@ -66,15 +66,12 @@ export async function scrapeHackerNews(
   try {
     const searchUrl =
       `${HN_SEARCH_API}?tags=story,author_whoishiring&hitsPerPage=1`;
-    const searchPayload = await fetchJson<unknown>(searchUrl, {
-      timeoutMs: 30_000,
-    });
+    const searchPayload = await fetchJson<unknown>(searchUrl, {});
     const threadId = extractLatestThreadId(searchPayload);
     if (!threadId) return [];
 
     const thread = await fetchJson<unknown>(
       `${HN_ITEM_API}/${threadId}.json`,
-      { timeoutMs: 30_000 },
     );
     if (!isRecord(thread) || !Array.isArray(thread.kids)) return [];
     // Kids are chronological; the last `limit * 3` are the newest comments.
@@ -101,7 +98,6 @@ async function fetchCommentJob(kidId: string): Promise<RawJobInput | null> {
   try {
     const payload = await fetchJson<unknown>(
       `${HN_ITEM_API}/${kidId}.json`,
-      { timeoutMs: 30_000 },
     );
     if (!isRecord(payload)) return null;
     if (payload.deleted === true || payload.dead === true) return null;

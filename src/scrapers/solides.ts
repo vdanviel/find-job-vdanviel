@@ -63,7 +63,7 @@ async function trySolidesAPI(
 
   for (const url of apiURLs) {
     try {
-      const response = await fetchJson<unknown>(url, { timeoutMs: 20_000 });
+      const response = await fetchJson<unknown>(url);
       const jobs = extractJobs(response).map(normalizeSolidesJob).filter(
         Boolean,
       ) as RawJobInput[];
