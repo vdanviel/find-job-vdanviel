@@ -69,9 +69,10 @@ function normalizeGupyJob(job: Record<string, unknown>): RawJobInput | null {
   const description = stripHtml(
     job.description ?? job.jobDescription ?? job.responsibilities ?? "",
   );
+  // No careerPageUrl fallback: a company career page is a listing, not a
+  // specific posting — jobs without their own URL are dropped below.
   const url = cleanText(
-    job.jobUrl ?? job.jobURL ?? job.url ?? job.applicationUrl ?? job.applyUrl ??
-      job.careerPageUrl,
+    job.jobUrl ?? job.jobURL ?? job.url ?? job.applicationUrl ?? job.applyUrl,
   );
   if (!title || !url) return null;
 

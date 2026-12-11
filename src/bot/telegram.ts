@@ -1002,7 +1002,9 @@ export function formatPositionJob(item: ScoredJob, position: number): string {
     evaluation.coverLetterLanguage || evaluation.jobLanguage
       ? `Idioma: ${evaluation.coverLetterLanguage || evaluation.jobLanguage}`
       : "",
-    `Link: ${job.applyUrl || job.url}`,
+    // The posting URL identifies the specific job; applyUrl can point at a
+    // generic board/apply page, so it is only a fallback.
+    `Link: ${job.url || job.applyUrl}`,
     contact ? `E-mail do recrutador: ${contact}` : "",
     description ? `Descrição: ${description}` : "",
     evaluation.matchReasons.length

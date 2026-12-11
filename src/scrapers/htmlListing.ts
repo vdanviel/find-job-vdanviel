@@ -28,8 +28,9 @@ export async function scrapeLinkedJobs(
       const html = await fetchText(listingUrl);
       const links = extractLinks(html, listingUrl)
         .filter((link) =>
-          options.linkMatcher.test(link.href) ||
-          options.linkMatcher.test(link.text)
+          !isListingUrl(link.href, options.listingUrls) &&
+          (options.linkMatcher.test(link.href) ||
+            options.linkMatcher.test(link.text))
         );
       for (const link of links) {
         discoveredLinks.push({ href: link.href, text: link.text });
@@ -100,6 +101,28 @@ export function queryVariants(
     0,
     max,
   );
+}
+
+/**
+ * True when a discovered link is the listing/search page itself (same origin
+ * and path, ignoring query/fragment and trailing slashes) rather than a
+ * specific posting on it. Boards link back to their listing from the nav,
+ * and treating that link as a job surfaces listing URLs as "postings".
+ */
+export function isListingUrl(
+  candidate: string,
+  listingUrls: readonly string[],
+): boolean {
+  const normalize = (value: string): string => {
+    try {
+      const url = new URL(value);
+      return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+    } catch {
+      return value.replace(/\/+$/, "");
+    }
+  };
+  const target = normalize(candidate);
+  return listingUrls.some((listingUrl) => normalize(listingUrl) === target);
 }
 
 function findApplyUrl(html: string, baseUrl: string): string | undefined {

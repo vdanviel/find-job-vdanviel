@@ -115,6 +115,20 @@ Deno.test("formatPositionJob includes title, link, score and description", () =>
   assertStringIncludes(text, "Por quê: skill A; skill B");
 });
 
+// Objective: the specific posting URL wins over a generic board applyUrl.
+Deno.test("formatPositionJob prefers the specific posting url over applyUrl", () => {
+  // Arrange
+  const item = sampleJob(1);
+  item.job.applyUrl = "https://boards.example.com/company/apply";
+
+  // Act
+  const text = formatPositionJob(item, 1);
+
+  // Assert
+  assertStringIncludes(text, "Link: https://example.com/jobs/1");
+  assertEquals(text.includes("boards.example.com"), false);
+});
+
 // Objective: a job message shows the posting date, or "não informada" when missing/invalid.
 Deno.test("formatPositionJob shows posted date or não informada", () => {
   // Arrange

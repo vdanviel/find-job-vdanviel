@@ -20,8 +20,10 @@ export async function scrapeKenoby(query: ScraperQuery): Promise<JobPosting[]> {
       ...await scrapeLinkedJobs({
         source: "kenoby",
         listingUrls,
+        // Require a detail segment after the listing prefix so bare listing
+        // links (/vagas, /jobs) are not mistaken for specific postings.
         linkMatcher:
-          /\/(job|jobs|vaga|vagas|career|careers|positions?)(\/|-|_|$)/i,
+          /\/(job|jobs|vaga|vagas|career|careers|positions?)(?:\/[^/\s?#]+|[-_][^/\s?#]+)/i,
         query: query.query,
         limit: Math.max(1, Math.ceil((query.limit ?? 30) / companies.length)),
         country: "Brazil",

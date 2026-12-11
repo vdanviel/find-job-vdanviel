@@ -31,8 +31,10 @@ export async function scrapeSolides(
   return await scrapeLinkedJobs({
     source: "solides",
     listingUrls,
+    // Require a detail segment after the listing prefix so bare listing
+    // links (/vagas, /jobs) are not mistaken for specific postings.
     linkMatcher:
-      /\/(vaga|vagas|job|jobs|oportunidade|careers?|positions?)(\/|-|_|$)/i,
+      /\/(vaga|vagas|job|jobs|oportunidade|careers?|positions?)(?:\/[^/\s?#]+|[-_][^/\s?#]+)/i,
     query: query.query,
     limit,
     country: "Brazil",
