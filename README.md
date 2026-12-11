@@ -55,8 +55,8 @@ matching the job: `data/cv/CV_PTBR.pdf` for Portuguese-language jobs and
   - Incoming messages are accepted from any chat; a chat is registered when it
     sends `/start` or any message, and app-initiated notifications and approval
     requests go to every registered chat.
-  - Commands: `/start`, `/help`, `/id`, `/profile`, `/refresh`, `/search`,
-    `/jobs`, `/positions`, `/daily`, `/status`, `/stats`, `/prune`, `/delete`.
+  - Commands: `/start`, `/help`, `/id`, `/profile`, `/refresh`, `/positions`,
+    `/daily`, `/status`, `/stats`, `/prune`, `/delete`.
   - `/positions` (bare or with a term) returns the top-scored jobs for your
     profile without the `MIN_MATCH_SCORE` filter, paged 5 at a time; it does not
     enrich contacts or record jobs as seen.
@@ -74,8 +74,7 @@ matching the job: `data/cv/CV_PTBR.pdf` for Portuguese-language jobs and
   - Evaluate match score, reasons, concerns, missing requirements,
     seniority/location fit, and job language.
   - No match-score filter: every evaluated job with a public contact email is
-    queued for approval; jobs without one are skipped. `MIN_MATCH_SCORE` still
-    gates `/search`.
+    queued for approval; jobs without one are skipped.
   - Discover public recruitment/HR contact emails in metadata/description/detail
     pages.
   - Generate a personalized cover letter **in the language of the job opening**;

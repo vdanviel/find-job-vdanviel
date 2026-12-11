@@ -389,7 +389,7 @@ function registerHandlers(telegram: Bot): void {
         );
       }
     }
-    // While a scraping run (/daily, /search, /positions, cron) is in
+    // While a scraping run (/daily, /positions, cron) is in
     // progress, text messages get the standard busy reply and are dropped:
     // no intent classification and no new run is started. Callback queries
     // (approvals, pagination) and approval-edit texts are exempt.
@@ -458,8 +458,6 @@ function registerHandlers(telegram: Bot): void {
         "/id - mostrar o chat_id deste chat",
         "/profile - perfil extraído do CV",
         "/refresh - reler cv.pdf, recriar cv.md e reextrair perfil",
-        "/search <termos> - buscar vagas compatíveis",
-        "/jobs <termos> - alias de /search",
         "/positions - vagas do seu perfil, 5 em 5 (botão próxima página)",
         "/positions <área> - vagas de uma área, ex: /positions financeiro",
         "/daily - executar rotina diária agora",
@@ -592,14 +590,6 @@ function registerHandlers(telegram: Bot): void {
     );
   });
 
-  telegram.command("search", async (ctx) => {
-    const query = typeof ctx.match === "string" ? ctx.match.trim() : "";
-    await runSearchAndReply(ctx, query);
-  });
-  telegram.command("jobs", async (ctx) => {
-    const query = typeof ctx.match === "string" ? ctx.match.trim() : "";
-    await runSearchAndReply(ctx, query);
-  });
   telegram.command("positions", async (ctx) => {
     const term = typeof ctx.match === "string" ? ctx.match.trim() : "";
     if (term) {
@@ -734,7 +724,8 @@ async function handleNaturalLanguage(
 ): Promise<void> {
   const intent = await classifyIntent(text);
   if (intent.intent === "search_jobs") {
-    await runSearchAndReply(ctx, intent.query || text);
+    const query = intent.query || text;
+    await runPositionsAndReply(ctx, query, query, true);
     return;
   }
   if (intent.intent === "run_daily") {
@@ -759,37 +750,6 @@ async function handleNaturalLanguage(
   await chat(ctx, text);
 }
 
-async function runSearchAndReply(ctx: Context, query: string): Promise<void> {
-  if (!services) {
-    await ctx.reply("Serviços indisponíveis.");
-    return;
-  }
-  const effectiveQuery = query.trim() || "vagas compatíveis com meu perfil";
-  await ctx.reply(`🔎 Buscando vagas: ${truncate(effectiveQuery, 200)}...`);
-  // Background like /daily: awaiting here would block grammy's sequential
-  // update loop, so the busy reply could not reach the user until the
-  // search had already finished.
-  void (async () => {
-    try {
-      const jobs = await services.runSearch(effectiveQuery, 10);
-      if (!jobs.length) {
-        await replyLong(
-          ctx,
-          "Nenhuma vaga compatível encontrada agora. Você pode tentar termos mais específicos, outro idioma ou /daily.",
-        );
-        return;
-      }
-      await replyLong(ctx, formatScoredJobs(jobs));
-    } catch (error) {
-      await replyLong(ctx, `Falha na busca: ${formatError(error)}`);
-    }
-  })().catch((error) =>
-    console.warn(
-      `[telegram search] background run failed: ${formatError(error)}`,
-    )
-  );
-}
-
 async function runPositionsAndReply(
   ctx: Context,
   query: string,
@@ -801,7 +761,9 @@ async function runPositionsAndReply(
     return;
   }
   await ctx.reply(`🔎 Buscando vagas: ${truncate(label, 200)}...`);
-  // Background like /daily (see runSearchAndReply).
+  // Background like /daily: awaiting here would block grammy's sequential
+  // update loop, so the busy reply could not reach the user until the
+  // search had already finished.
   void (async () => {
     try {
       const jobs = await services.runSearch(query, POSITIONS_LIMIT, {
@@ -950,7 +912,7 @@ async function chat(ctx: Context, text: string): Promise<void> {
   if (!services?.llm) {
     await replyLong(
       ctx,
-      "LLM não configurado. Posso buscar vagas com /search, atualizar perfil com /refresh e ver status com /status.",
+      "LLM não configurado. Posso buscar vagas com /positions, atualizar perfil com /refresh e ver status com /status.",
     );
     return;
   }
@@ -1091,32 +1053,6 @@ export function buildRefreshReply(
       return String(_exhaustive);
     }
   }
-}
-
-function formatScoredJobs(jobs: ScoredJob[]): string {
-  return jobs.map((item, index) => {
-    const job = item.job;
-    const evaluation = item.evaluation;
-    return [
-      `${index + 1}. ${job.title}${job.company ? ` — ${job.company}` : ""}`,
-      `Compatibilidade: ${evaluation.matchScore}/100`,
-      `Fonte: ${job.source}`,
-      `Localização: ${
-        job.location || job.country || (job.remote ? "Remote" : "não informada")
-      }`,
-      `Idioma: ${evaluation.coverLetterLanguage || evaluation.jobLanguage}`,
-      `Link: ${job.applyUrl || job.url}`,
-      job.contactEmail
-        ? `Contato público: ${job.contactEmail}`
-        : "Contato público: não encontrado",
-      evaluation.matchReasons.length
-        ? `Por quê: ${evaluation.matchReasons.slice(0, 4).join("; ")}`
-        : "",
-      evaluation.concerns.length
-        ? `Atenção: ${evaluation.concerns.slice(0, 3).join("; ")}`
-        : "",
-    ].filter(Boolean).join("\n");
-  }).join("\n\n");
 }
 
 function ctxChatKey(ctx: Context): string | null {

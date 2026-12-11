@@ -136,10 +136,10 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 - **Incoming chats**: not restricted
 - **Notification destination**: all chats registered when they send `/start` or
   any message (no fixed chat id)
-- **Commands**: `/start`, `/help`, `/profile`, `/refresh`, `/search`, `/jobs`,
-  `/positions`, `/daily`, `/status`, `/stats`, `/prune`, `/delete` (inline
-  confirmation; deletes all `seen_jobs`, `applications`, `sent_emails` in one
-  transaction, preserving `profile_cache` and `telegram_chats`)
+- **Commands**: `/start`, `/help`, `/profile`, `/refresh`, `/positions`,
+  `/daily`, `/status`, `/stats`, `/prune`, `/delete` (inline confirmation;
+  deletes all `seen_jobs`, `applications`, `sent_emails` in one transaction,
+  preserving `profile_cache` and `telegram_chats`)
 - **`/positions`**: top-scored jobs without the `MIN_MATCH_SCORE` filter (bare =
   your profile, with a term = that area), 5 at a time; skips contact enrichment
   (`skipContactEnrichment`), records nothing as seen (`recordSeen: false`), and

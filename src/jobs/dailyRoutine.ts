@@ -183,7 +183,7 @@ export async function runDailyRoutine(
       // so enrichment (including fetching the job page when no email is
       // already in the posting metadata/description) runs for every job.
       // The score is still computed for the approval prompt and cover
-      // letter, and MIN_MATCH_SCORE still gates /search.
+      // letter.
       await enrichContactEmails(job);
       const contactEmail = chooseContactEmail(job);
       if (!contactEmail) {

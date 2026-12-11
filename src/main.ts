@@ -120,7 +120,7 @@ export async function main(): Promise<void> {
   const sqs = new SQSService();
 
   // One scraping run at a time, shared by the cron daily routine and the
-  // Telegram-triggered searches (/daily, /search, /jobs, /positions). The bot
+  // Telegram-triggered searches (/daily, /positions). The bot
   // reads `scrapingRunning` via `isScrapingBusy` to answer a standard
   // "busy" message instead of starting another run.
   const withScrapingLock = async <T>(
