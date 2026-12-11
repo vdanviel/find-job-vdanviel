@@ -57,10 +57,12 @@ matching the job: `data/cv/CV_PTBR.pdf` for Portuguese-language jobs and
     requests go to every registered chat.
   - Commands: `/start`, `/help`, `/id`, `/profile`, `/refresh`, `/positions`,
     `/daily`, `/status`, `/stats`, `/prune`, `/delete`.
-  - `/positions` (bare or with a term) returns the most recent jobs for your
-    profile (`postedAt` descending; undated jobs last) without the
-    `MIN_MATCH_SCORE` filter, paged 5 at a time; it does not enrich contacts or
-    record jobs as seen.
+  - `/positions` (bare) returns only profile-matching jobs (match score at or
+    above `MIN_MATCH_SCORE`), most recent first (`postedAt` descending; undated
+    jobs last), paged 5 at a time. `/positions <term>`, the area buttons and
+    natural-language search instead browse ungated jobs that literally mention
+    the term. Each job's link is its specific posting URL. It does not enrich
+    contacts or record jobs as seen.
   - Free conversation and natural-language job search.
   - Brazil + abroad searches.
   - Notifications for queued/sent/failed/duplicate/skipped applications, daily

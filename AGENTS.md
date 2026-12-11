@@ -146,12 +146,17 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
   transaction, reporting per-step failures; send `/start` again afterwards to
   re-register the chat, and the profile is re-extracted from the CV on next
   load)
-- **`/positions`**: most recent jobs first (`postedAt` descending; jobs without
-  a valid date go last, match score breaks ties) without the `MIN_MATCH_SCORE`
-  filter (bare = your profile, with a term = that area), 5 at a time; skips
-  contact enrichment (`skipContactEnrichment`), records nothing as seen
-  (`recordSeen: false`), and caps evaluations at the 50 most recent jobs
-  (`recentFirst` + `maxEvaluations`)
+- **`/positions`**: bare `/positions` returns only profile-gated jobs (match
+  score at or above `MIN_MATCH_SCORE`; the evaluation cap is spent on the most
+  heuristic-relevant jobs), while `/positions <term>`, area buttons and
+  natural-language search are ungated browsing that only returns jobs literally
+  mentioning the term (accent-insensitive; `js` ↔ `javascript`); most recent
+  jobs first (`postedAt` descending; jobs without a valid date go last, match
+  score breaks ties), 5 at a time; the shown `Link:` is the specific posting
+  `url` (listing pages are excluded at scrape time); skips contact enrichment
+  (`skipContactEnrichment`), records nothing as seen (`recordSeen: false`), and
+  caps evaluations at 50 jobs (`recentFirst` + `maxEvaluations`; browsing caps
+  by recency, gated caps by relevance)
 - **`/refresh`**: force-rebuilds `data/cv.md` from the PDF and replies with
   status + current profile; forces a profile reload (cache bypass) only when the
   conversion status is `converted`, otherwise reloads normally; see CV-Driven
