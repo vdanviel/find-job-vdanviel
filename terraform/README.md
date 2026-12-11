@@ -55,13 +55,14 @@
 Allow on main queue `find-job-vdanviel` (or `name_prefix`): `sqs:SendMessage`,
 `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:ChangeMessageVisibility`,
 `sqs:GetQueueAttributes`, `sqs:GetQueueUrl`, `sqs:PurgeQueue` (main queue only,
-used by the Telegram `/delete` command). Allow on DLQ
-`find-job-vdanviel-dlq` (or `name_prefix-dlq`): `sqs:SendMessage`,
-`sqs:GetQueueAttributes`, `sqs:GetQueueUrl`. No `sqs:CreateQueue`,
-`sqs:DeleteQueue`, `iam:*`, `bedrock:CreateModel`, or unrelated access. Optional Bedrock adds `bedrock:InvokeModel` on
-`local.bedrock_policy_resource_arns`. **SQS SSE-SQS requires no extra app KMS
-grants.** Other secrets must come from app env, secrets manager, or external
-secure delivery; no app runtime secrets are injected by this module.
+used by the Telegram `/delete` command). Allow on DLQ `find-job-vdanviel-dlq`
+(or `name_prefix-dlq`): `sqs:SendMessage`, `sqs:GetQueueAttributes`,
+`sqs:GetQueueUrl`. No `sqs:CreateQueue`, `sqs:DeleteQueue`, `iam:*`,
+`bedrock:CreateModel`, or unrelated access. Optional Bedrock adds
+`bedrock:InvokeModel` on `local.bedrock_policy_resource_arns`. **SQS SSE-SQS
+requires no extra app KMS grants.** Other secrets must come from app env,
+secrets manager, or external secure delivery; no app runtime secrets are
+injected by this module.
 
 ### Close default firewall ports — run immediately after `terraform apply`
 

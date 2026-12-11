@@ -131,8 +131,8 @@ matching the job: `data/cv/CV_PTBR.pdf` for Portuguese-language jobs and
     reporting per-step failures. Confirming also clears the local email
     idempotency history, so jobs may be re-applied on the next daily run; send
     `/start` again afterwards to re-register the chat (the profile is
-    re-extracted from the CV on next load). Purging requires `sqs:PurgeQueue`
-    on the main queue and is subject to the AWS 60s purge cooldown.
+    re-extracted from the CV on next load). Purging requires `sqs:PurgeQueue` on
+    the main queue and is subject to the AWS 60s purge cooldown.
   - Local process locks + DB uniqueness reduce duplicate sends; external side
     effects and database writes cannot be committed in one transaction with
     SMTP.
