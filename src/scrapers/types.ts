@@ -31,6 +31,8 @@ export type JobSource =
   | "himalayas"
   | "working-nomads"
   | "4dayweek"
+  | "adzuna"
+  | "jsearch"
   | string;
 
 export interface JobPosting {

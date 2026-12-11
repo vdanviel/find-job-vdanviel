@@ -1,3 +1,4 @@
+import { scrapeAdzuna } from "./adzuna.ts";
 import { scrapeArbeitnow } from "./arbeitnow.ts";
 import { scrapeAshby } from "./ashby.ts";
 import { extractContactEmails } from "./contactExtractor.ts";
@@ -14,6 +15,7 @@ import { scrapeHimalayas } from "./himalayas.ts";
 import { scrapeInfoJobsBr } from "./infojobsBr.ts";
 import { scrapeInhire } from "./inhire.ts";
 import { scrapeJobicy } from "./jobicy.ts";
+import { scrapeJSearch } from "./jsearch.ts";
 import { scrapeKenoby } from "./kenoby.ts";
 import { scrapeLever } from "./lever.ts";
 import { scrapePandape } from "./pandape.ts";
@@ -34,8 +36,21 @@ import {
   buildSearchKeywords,
   type CandidateProfile,
 } from "../services/profile/ProfileExtractor.ts";
-import { env } from "../config/env.ts";
+import { env, getInteger } from "../config/env.ts";
 import { cleanText } from "../utils/text.ts";
+
+interface ScraperCacheEntry {
+  expiresAt: number;
+  jobs: JobPosting[];
+}
+
+/** Process-wide short-TTL cache so repeated searches don't re-scrape everything. */
+const scraperResultCache = new Map<string, ScraperCacheEntry>();
+
+/** Drops all cached search results (tests, manual invalidation). */
+export function clearScraperCache(): void {
+  scraperResultCache.clear();
+}
 
 export class ScraperManager {
   constructor(private readonly scrapers: Scraper[] = createDefaultScrapers()) {}
@@ -52,6 +67,30 @@ export class ScraperManager {
       keywords,
       limit: perScraperLimit,
     };
+
+    const cacheTtlMs = Math.max(
+      0,
+      getInteger("SCRAPER_CACHE_TTL_MS", 600_000),
+    );
+    const cacheKey = cacheTtlMs > 0
+      ? [
+        this.scrapers.map((scraper) => scraper.name).join(","),
+        keywords.join(" "),
+        query.query ?? "",
+        query.location ?? "",
+        query.language ?? "",
+        `${query.maxAgeDays ?? ""}`,
+        `${limit}`,
+      ].join("|")
+      : "";
+    if (cacheKey) {
+      const hit = scraperResultCache.get(cacheKey);
+      if (hit && hit.expiresAt > Date.now()) {
+        console.info(`[scrapers] cache hit (${hit.jobs.length} jobs)`);
+        return cloneJobs(hit.jobs);
+      }
+      if (hit) scraperResultCache.delete(cacheKey);
+    }
 
     const settled = await Promise.allSettled(
       this.scrapers.map(async (scraper) => {
@@ -71,16 +110,25 @@ export class ScraperManager {
     const jobs = settled.flatMap((result) =>
       result.status === "fulfilled" ? result.value : []
     );
+    let result: JobPosting[];
     try {
-      return normalizeAndDedupeJobs(jobs, query).slice(0, limit);
+      result = normalizeAndDedupeJobs(jobs, query).slice(0, limit);
     } catch (error) {
       console.warn(
         `[scrapers] normalize failed: ${
           formatError(error)
         }; returning unnormalized jobs.`,
       );
-      return jobs.slice(0, limit);
+      result = jobs.slice(0, limit);
     }
+    if (cacheKey) {
+      pruneExpiredCacheEntries();
+      scraperResultCache.set(cacheKey, {
+        expiresAt: Date.now() + cacheTtlMs,
+        jobs: cloneJobs(result),
+      });
+    }
+    return result;
   }
 
   async fetchAll(query: ScraperQuery): Promise<JobPosting[]> {
@@ -147,6 +195,9 @@ export function createDefaultScrapers(): Scraper[] {
     scraper("recruitee", "recruitee", scrapeRecruitee),
     scraper("teamtailor", "teamtailor", scrapeTeamtailor),
     scraper("hackerNews", "hacker-news", scrapeHackerNews),
+    // API aggregators (keyed; no-op without credentials)
+    scraper("adzuna", "adzuna", scrapeAdzuna),
+    scraper("jsearch", "jsearch", scrapeJSearch),
   ];
 }
 
@@ -245,6 +296,21 @@ function isRecent(postedAt: string | undefined, maxAgeDays: number): boolean {
   const timestamp = new Date(postedAt).getTime();
   if (Number.isNaN(timestamp)) return true;
   return timestamp >= Date.now() - maxAgeDays * 24 * 60 * 60 * 1000;
+}
+
+function cloneJobs(jobs: JobPosting[]): JobPosting[] {
+  try {
+    return structuredClone(jobs);
+  } catch {
+    return jobs.map((job) => ({ ...job }));
+  }
+}
+
+function pruneExpiredCacheEntries(): void {
+  const now = Date.now();
+  for (const [key, entry] of scraperResultCache) {
+    if (entry.expiresAt <= now) scraperResultCache.delete(key);
+  }
 }
 
 function formatError(error: unknown): string {

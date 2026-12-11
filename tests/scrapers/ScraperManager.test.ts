@@ -45,7 +45,7 @@ Deno.test("createDefaultScrapers excludes removed, keeps conditional", () => {
   const sources = scrapers.map((scraper) => scraper.source);
 
   // Assert
-  assertEquals(scrapers.length, 30);
+  assertEquals(scrapers.length, 32);
   assert(!names.includes("cathoPublic"));
   assert(!sources.includes("catho-public"));
   assert(names.includes("jobicy"));
@@ -68,6 +68,8 @@ Deno.test("createDefaultScrapers excludes removed, keeps conditional", () => {
   assert(names.includes("himalayas"));
   assert(names.includes("workingNomads"));
   assert(names.includes("fourDayWeek"));
+  assert(names.includes("adzuna"));
+  assert(names.includes("jsearch"));
   assert(sources.includes("greenhouse"));
   assert(sources.includes("lever"));
   assert(sources.includes("ashby"));
@@ -78,6 +80,8 @@ Deno.test("createDefaultScrapers excludes removed, keeps conditional", () => {
   assert(sources.includes("get-on-board"));
   assert(sources.includes("working-nomads"));
   assert(sources.includes("4dayweek"));
+  assert(sources.includes("adzuna"));
+  assert(sources.includes("jsearch"));
 });
 
 Deno.test("search returns jobs from working scrapers when one scraper fails", async () => {
@@ -153,6 +157,42 @@ Deno.test("search returns unnormalized jobs when normalization fails", async () 
   assertEquals(result.length, 1);
   assertEquals(result[0].id, "raw");
   assertEquals(result[0].url, "https://company.com/jobs/raw");
+});
+
+// Objective: an identical repeat search hits the short-TTL cache.
+Deno.test("search caches identical queries within the TTL", async () => {
+  // Arrange
+  let calls = 0;
+  const manager = new ScraperManager([
+    {
+      name: "cacheStub",
+      source: "test",
+      search: async () => {
+        calls++;
+        return [job({})];
+      },
+    },
+  ]);
+
+  // Act
+  const first = await manager.search({
+    keywords: ["cache-unique-alpha"],
+    limit: 5,
+  });
+  const second = await manager.search({
+    keywords: ["cache-unique-alpha"],
+    limit: 5,
+  });
+  const third = await manager.search({
+    keywords: ["cache-unique-beta"],
+    limit: 5,
+  });
+
+  // Assert
+  assertEquals(first.length, 1);
+  assertEquals(second.length, 1);
+  assertEquals(calls, 2); // second identical search served from cache
+  assertEquals(third.length, 1);
 });
 
 Deno.test("filters blocked contact emails", () => {
