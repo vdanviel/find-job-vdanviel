@@ -5,6 +5,7 @@ import {
   initDatabase,
 } from "../../src/db/database.ts";
 import {
+  buildSubject,
   evaluateJobAdherence,
   generateCoverLetter,
   inferJobLanguage,
@@ -116,6 +117,29 @@ Deno.test("infers job language and target language", () => {
   );
   assertEquals(languageName("pt-br"), "Portuguese");
   assertEquals(languageName("en"), "English");
+});
+
+// Objective: email subject is "<job title> - <candidate name>", with the
+// name taken from the CV-derived profile; no name means title only.
+Deno.test("buildSubject formats '<title> - <profile.name>'", () => {
+  const job: JobPosting = {
+    id: "job-subject",
+    source: "fake",
+    title: "Backend Developer",
+    company: "Example Co",
+    description: "role",
+    url: "https://example.com/jobs/subject",
+  };
+
+  assertEquals(
+    buildSubject(job, { ...emptyCandidateProfile, name: "Ada Lovelace" }),
+    "Backend Developer - Ada Lovelace",
+  );
+  assertEquals(buildSubject(job, emptyCandidateProfile), "Backend Developer");
+  assertEquals(
+    buildSubject(job, { ...emptyCandidateProfile, name: "  " }),
+    "Backend Developer",
+  );
 });
 
 Deno.test("non-Portuguese jobs normalize the cover letter to English", () => {

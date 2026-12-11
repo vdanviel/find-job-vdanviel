@@ -249,7 +249,7 @@ export async function runDailyRoutine(
         },
         contactEmail,
         recipientEmail: contactEmail,
-        subject: buildSubject(job, profile, evaluation.coverLetterLanguage),
+        subject: buildSubject(job, profile),
         coverLetter,
         coverLetterLanguage: evaluation.coverLetterLanguage,
         jobLanguage: evaluation.jobLanguage,
@@ -686,20 +686,18 @@ function chooseContactEmail(job: JobPosting): string | undefined {
   return emails[0];
 }
 
-function buildSubject(
+/**
+ * Email subject: `"<job title> - <candidate name>"`.
+ * The name comes from the CV-derived profile (`profile.name`, never
+ * hard-coded); without a name the subject is just the job title.
+ */
+export function buildSubject(
   job: JobPosting,
   profile: CandidateProfile,
-  language: string,
 ): string {
-  const name = profile.name ? ` - ${profile.name}` : "";
-  const company = job.company ? ` at ${job.company}` : "";
-  if (/portuguese/i.test(language)) {
-    return `Candidatura${name} - ${job.title}${
-      job.company ? ` na ${job.company}` : ""
-    }`;
-  }
-  // Everything else (English-normalized applications) uses the English subject.
-  return `Application${name} - ${job.title}${company}`;
+  const title = job.title.trim();
+  const name = profile.name?.trim() ?? "";
+  return name ? `${title} - ${name}` : title;
 }
 
 function formatDailySummary(result: DailyRoutineResult): string {
