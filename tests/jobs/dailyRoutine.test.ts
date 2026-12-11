@@ -23,7 +23,10 @@ import type {
   LLMProvider,
   LLMRequestOptions,
 } from "../../src/services/llm/LLMProvider.ts";
-import { ScraperManager } from "../../src/scrapers/ScraperManager.ts";
+import {
+  clearScraperCache,
+  ScraperManager,
+} from "../../src/scrapers/ScraperManager.ts";
 import type { JobPosting, Scraper } from "../../src/scrapers/types.ts";
 import {
   type CandidateProfile,
@@ -226,7 +229,7 @@ const testProfile: CandidateProfile = {
   languages: ["English"],
 };
 
-function fakeJob(index: number): JobPosting {
+function fakeJob(index: number, postedAt?: string): JobPosting {
   return {
     id: `fake-job-${index}`,
     source: "fake",
@@ -236,10 +239,14 @@ function fakeJob(index: number): JobPosting {
     url: `https://example.com/jobs/${index}`,
     contactEmails: ["hr@example.com"],
     contactEmail: "hr@example.com",
+    ...(postedAt ? { postedAt } : {}),
   };
 }
 
 function fakeScraperManager(jobs: JobPosting[]): ScraperManager {
+  // Each test's stub returns different jobs under the same scraper name;
+  // drop cached results so tests can't leak into each other.
+  clearScraperCache();
   const scraper: Scraper = {
     name: "fake",
     source: "fake",
@@ -319,6 +326,167 @@ Deno.test("searchCompatibleJobs works with an empty query", async () => {
 
   // Assert
   assertEquals(results.length, 2);
+});
+
+// Objective: recentFirst returns jobs most recent first even when the
+// newest job has the lowest match score.
+Deno.test("searchCompatibleJobs recentFirst orders by postedAt descending", async () => {
+  // Arrange
+  const manager = fakeScraperManager([
+    fakeJob(1, "2026-12-01T10:00:00.000Z"), // oldest
+    fakeJob(2, "2026-12-10T10:00:00.000Z"), // newest
+    fakeJob(3, "2026-12-05T10:00:00.000Z"), // middle
+  ]);
+  // Evaluation runs most-recent-first, so the newest gets the worst score.
+  const llm = fakeLlmSequence([
+    { matchScore: 10, shouldApply: false },
+    { matchScore: 50, shouldApply: false },
+    { matchScore: 90, shouldApply: false },
+  ]);
+
+  // Act
+  const results = await searchCompatibleJobs(
+    testProfile,
+    llm,
+    "backend",
+    10,
+    manager,
+    {
+      ignoreMatchFilter: true,
+      skipContactEnrichment: true,
+      recordSeen: false,
+      recentFirst: true,
+    },
+  );
+
+  // Assert
+  assertEquals(results.map((result) => result.job.id), [
+    "fake-job-2",
+    "fake-job-3",
+    "fake-job-1",
+  ]);
+  assertEquals(results.map((result) => result.evaluation.matchScore), [
+    10,
+    50,
+    90,
+  ]);
+});
+
+// Objective: recentFirst puts undated/invalid jobs last and breaks date
+// ties (and undated ties) by match score.
+Deno.test("searchCompatibleJobs recentFirst puts undated jobs last, score breaks ties", async () => {
+  // Arrange
+  const manager = fakeScraperManager([
+    { ...fakeJob(3), postedAt: "not-a-date" }, // invalid date
+    fakeJob(1, "2026-12-10T10:00:00.000Z"), // tied date, low score
+    fakeJob(2, "2026-12-10T10:00:00.000Z"), // tied date, high score
+    fakeJob(4), // no date at all
+  ]);
+  // Evaluation order after the recency pre-sort: fake-job-1, 2, 3, 4.
+  const llm = fakeLlmSequence([
+    { matchScore: 10, shouldApply: false }, // fake-job-1
+    { matchScore: 90, shouldApply: false }, // fake-job-2
+    { matchScore: 30, shouldApply: false }, // fake-job-3 (invalid date)
+    { matchScore: 80, shouldApply: false }, // fake-job-4 (undated)
+  ]);
+
+  // Act
+  const results = await searchCompatibleJobs(
+    testProfile,
+    llm,
+    "backend",
+    10,
+    manager,
+    {
+      ignoreMatchFilter: true,
+      skipContactEnrichment: true,
+      recordSeen: false,
+      recentFirst: true,
+    },
+  );
+
+  // Assert — dated jobs first (score breaks the date tie), undated last
+  // (score breaks that tie too), even though undated fake-job-4 (80)
+  // outscores dated fake-job-1 (10).
+  assertEquals(results.map((result) => result.job.id), [
+    "fake-job-2",
+    "fake-job-1",
+    "fake-job-4",
+    "fake-job-3",
+  ]);
+});
+
+// Objective: recentFirst + maxEvaluations evaluates the most recent jobs,
+// not the highest heuristic-scored ones.
+Deno.test("searchCompatibleJobs recentFirst caps evaluations to most recent jobs", async () => {
+  // Arrange — the oldest job is the only profile match (top heuristic
+  // score); the newer ones are irrelevant to the profile.
+  const oldestRelevant: JobPosting = {
+    ...fakeJob(1, "2026-12-01T10:00:00.000Z"),
+    title: "Backend Developer",
+    description:
+      "Backend role with TypeScript and Node, English communication.",
+  };
+  const manager = fakeScraperManager([
+    oldestRelevant,
+    fakeJob(2, "2026-12-10T10:00:00.000Z"), // newest, irrelevant
+    fakeJob(3, "2026-12-05T10:00:00.000Z"), // middle, irrelevant
+  ]);
+
+  // Act
+  const results = await searchCompatibleJobs(
+    testProfile,
+    fakeLlm(50, true),
+    "backend",
+    10,
+    manager,
+    {
+      ignoreMatchFilter: true,
+      skipContactEnrichment: true,
+      recordSeen: false,
+      recentFirst: true,
+      maxEvaluations: 2,
+    },
+  );
+
+  // Assert — the relevant but oldest job is outside the evaluation cap.
+  assertEquals(results.map((result) => result.job.id), [
+    "fake-job-2",
+    "fake-job-3",
+  ]);
+});
+
+// Objective: without recentFirst, results stay ordered by match score.
+Deno.test("searchCompatibleJobs without recentFirst orders by match score", async () => {
+  // Arrange
+  const manager = fakeScraperManager([
+    fakeJob(1, "2026-12-10T10:00:00.000Z"), // newest but low score
+    fakeJob(2, "2026-12-01T10:00:00.000Z"), // oldest but high score
+  ]);
+  const llm = fakeLlmSequence([
+    { matchScore: 10, shouldApply: false },
+    { matchScore: 90, shouldApply: false },
+  ]);
+
+  // Act
+  const results = await searchCompatibleJobs(
+    testProfile,
+    llm,
+    "backend",
+    10,
+    manager,
+    {
+      ignoreMatchFilter: true,
+      skipContactEnrichment: true,
+      recordSeen: false,
+    },
+  );
+
+  // Assert
+  assertEquals(results.map((result) => result.job.id), [
+    "fake-job-2",
+    "fake-job-1",
+  ]);
 });
 
 // Objective: evaluation sends an explicit output-token limit and instructs

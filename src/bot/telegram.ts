@@ -486,7 +486,7 @@ function registerHandlers(telegram: Bot): void {
         "/id - mostrar o chat_id deste chat",
         "/profile - perfil extraído do CV",
         "/refresh - reler cv.pdf, recriar cv.md e reextrair perfil",
-        "/positions - vagas do seu perfil, 5 em 5 (botão próxima página)",
+        "/positions - vagas mais recentes do seu perfil, 5 em 5 (botão próxima página)",
         "/positions <área> - vagas de uma área, ex: /positions financeiro",
         "/daily - executar rotina diária agora",
         "/status - status, contagens e configuração",
@@ -815,6 +815,7 @@ async function runPositionsAndReply(
         skipContactEnrichment: true,
         recordSeen: false,
         maxEvaluations: POSITIONS_LIMIT,
+        recentFirst: true,
       });
       if (!jobs.length) {
         await ctx.reply(
@@ -975,6 +976,19 @@ export function positionsPage(jobs: ScoredJob[], offset: number) {
   };
 }
 
+/**
+ * Posting date as `dd/mm/yyyy` (UTC, so the day never shifts with the
+ * server timezone), or "não informada" when missing/invalid.
+ */
+function formatPostedAt(postedAt: string | undefined): string {
+  if (!postedAt) return "não informada";
+  const date = new Date(postedAt);
+  if (Number.isNaN(date.getTime())) return "não informada";
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  return `${day}/${month}/${date.getUTCFullYear()}`;
+}
+
 export function formatPositionJob(item: ScoredJob, position: number): string {
   const job = item.job;
   const evaluation = item.evaluation;
@@ -986,6 +1000,7 @@ export function formatPositionJob(item: ScoredJob, position: number): string {
   );
   return [
     `💼 ${position}. ${job.title}${job.company ? ` — ${job.company}` : ""}`,
+    `Publicada: ${formatPostedAt(job.postedAt)}`,
     `Compatibilidade: ${evaluation.matchScore}/100`,
     `Fonte: ${job.source}`,
     `Localização: ${

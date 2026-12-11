@@ -1,4 +1,5 @@
-import { env } from "../config/env.ts";
+import { env, getInteger } from "../config/env.ts";
+import { mapWithConcurrency } from "../scrapers/concurrency.ts";
 import {
   hasSeenJob,
   pruneOldSeenJobs,
@@ -49,6 +50,12 @@ export interface SearchCompatibleJobsOptions {
    * evaluate at most this many jobs (e.g. /positions caps LLM evaluations).
    */
   maxEvaluations?: number;
+  /**
+   * Order by most recent posting first (`postedAt` descending; jobs without
+   * a valid date go last, match score breaks ties) — used by /positions.
+   * When false, results are ordered by match score as before.
+   */
+  recentFirst?: boolean;
 }
 
 export interface DailyRoutineResult {
@@ -67,6 +74,18 @@ export interface DailyRoutineResult {
   prunedOldJobs: number;
   matchingJobs: ScoredJob[];
   applications: JobApplicationMessage[];
+}
+
+interface PreparedDailyJob {
+  job: JobPosting;
+  evaluation: JobEvaluation;
+  contactEmail?: string;
+  error?: unknown;
+}
+
+/** Bounded parallelism for the per-job LLM evaluation/enrichment phase. */
+function evaluationConcurrency(): number {
+  return Math.max(1, Math.min(8, getInteger("JOB_EVALUATION_CONCURRENCY", 3)));
 }
 
 export interface DailyRoutineOptions {
@@ -166,26 +185,52 @@ export async function runDailyRoutine(
     `[daily] scraped=${result.scraped} new=${result.newJobs} alreadySeen=${result.alreadySeen} evaluating=${jobsToEvaluate.length} approvalRequired=${env.REQUIRE_TELEGRAM_APPROVAL}`,
   );
 
-  for (const [index, job] of jobsToEvaluate.entries()) {
-    try {
-      const evaluation = await evaluateJobAdherence(
-        options.llm,
-        profile,
-        cvMarkdown,
-        job,
+  // Phase A (bounded concurrency): score each job and enrich contacts.
+  // No match-score gate here: every evaluated job is a candidate and the
+  // only hard requirement is a public contact email.
+  const preparedJobs = await mapWithConcurrency(
+    jobsToEvaluate,
+    evaluationConcurrency(),
+    async (job): Promise<PreparedDailyJob> => {
+      try {
+        const evaluation = await evaluateJobAdherence(
+          options.llm,
+          profile,
+          cvMarkdown,
+          job,
+        );
+        await enrichContactEmails(job);
+        return { job, evaluation, contactEmail: chooseContactEmail(job) };
+      } catch (error) {
+        return { job, evaluation: heuristicEvaluation(profile, job), error };
+      }
+    },
+  );
+  const outcomes = preparedJobs.flatMap((settled) =>
+    settled.status === "fulfilled" ? [settled.value] : []
+  );
+
+  // Phase B (sequential, original order): cover letters + SQS publishing.
+  for (const [index, outcome] of outcomes.entries()) {
+    const { job, evaluation, contactEmail } = outcome;
+    if (outcome.error) {
+      result.failed++;
+      console.warn(
+        `[daily] failed for ${job.title} (${job.url}): ${
+          formatError(outcome.error)
+        }`,
       );
+      await notify(
+        `⚠️ Falha processando vaga: ${job.title}\n${
+          formatError(outcome.error)
+        }`,
+      ).catch(() => undefined);
+      continue;
+    }
+    try {
       result.evaluated++;
       const scored = { job, evaluation };
       const matchScore = evaluation.matchScore;
-
-      // No match-score gate in the daily routine: every evaluated job is a
-      // candidate and the only hard requirement is a public contact email,
-      // so enrichment (including fetching the job page when no email is
-      // already in the posting metadata/description) runs for every job.
-      // The score is still computed for the approval prompt and cover
-      // letter.
-      await enrichContactEmails(job);
-      const contactEmail = chooseContactEmail(job);
       if (!contactEmail) {
         result.skippedNoContact++;
         console.info(
@@ -451,53 +496,96 @@ export async function searchCompatibleJobs(
         job,
         score: heuristicEvaluation(profile, job).matchScore,
       }))
-      .sort((a, b) => b.score - a.score)
+      .sort((a, b) => {
+        if (!options.recentFirst) return b.score - a.score;
+        const byRecency = compareJobsByRecency(a.job, b.job);
+        return byRecency !== 0 ? byRecency : b.score - a.score;
+      })
       .slice(0, Math.max(0, maxEvaluations))
       .map(({ job }) => job)
+    : options.recentFirst
+    ? [...scraped].sort(compareJobsByRecency)
     : scraped;
-  const output: ScoredJob[] = [];
   const minMatchScore = Math.max(0, Math.min(100, env.MIN_MATCH_SCORE));
 
-  for (const job of jobsToEvaluate) {
-    if (!options.skipContactEnrichment) {
-      await enrichContactEmails(job);
-    }
-    const evaluation = await evaluateJobAdherence(
-      llm,
-      profile,
-      cvMarkdown,
-      job,
-      minMatchScore,
-    );
-    const accepted = options.ignoreMatchFilter ||
-      (evaluation.matchScore >= minMatchScore && evaluation.shouldApply);
-    if (accepted) {
-      output.push({ job, evaluation });
-    }
-    if (options.recordSeen !== false) {
-      try {
-        recordSeenJob({
-          id: job.id,
-          source: job.source,
-          sourceId: job.sourceId,
-          title: job.title,
-          company: job.company,
-          url: job.url,
-          contactEmail: job.contactEmail,
-          matchScore: evaluation.matchScore,
-          status: "viewed",
-          payload: { job, evaluation },
-        });
-      } catch {
-        // Search should not fail just because local history could not be updated.
+  // Bounded-concurrency evaluation (was a sequential LLM call per job).
+  let acceptedCount = 0;
+  const settled = await mapWithConcurrency(
+    jobsToEvaluate,
+    evaluationConcurrency(),
+    async (job) => {
+      if (acceptedCount >= limit) return null;
+      if (!options.skipContactEnrichment) {
+        await enrichContactEmails(job);
       }
-    }
-    if (output.length >= limit) break;
-  }
+      const evaluation = await evaluateJobAdherence(
+        llm,
+        profile,
+        cvMarkdown,
+        job,
+        minMatchScore,
+      );
+      const accepted = options.ignoreMatchFilter ||
+        (evaluation.matchScore >= minMatchScore && evaluation.shouldApply);
+      if (accepted) acceptedCount++;
+      if (options.recordSeen !== false) {
+        try {
+          recordSeenJob({
+            id: job.id,
+            source: job.source,
+            sourceId: job.sourceId,
+            title: job.title,
+            company: job.company,
+            url: job.url,
+            contactEmail: job.contactEmail,
+            matchScore: evaluation.matchScore,
+            status: "viewed",
+            payload: { job, evaluation },
+          });
+        } catch {
+          // Search should not fail just because local history could not be updated.
+        }
+      }
+      return accepted ? { job, evaluation } : null;
+    },
+  );
+  const output: ScoredJob[] = settled.flatMap((result) =>
+    result.status === "fulfilled" && result.value ? [result.value] : []
+  );
 
-  return output.sort((a, b) =>
-    b.evaluation.matchScore - a.evaluation.matchScore
-  ).slice(0, limit);
+  return (options.recentFirst
+    ? output.sort(compareScoredJobsByRecency)
+    : output.sort((a, b) => b.evaluation.matchScore - a.evaluation.matchScore))
+    .slice(0, limit);
+}
+
+/**
+ * Epoch ms of a job's posting date, or `-Infinity` when missing/invalid so
+ * undated jobs always sort after dated ones. Pure and defensive: `postedAt`
+ * is `string | undefined` and some boards never send a date.
+ */
+export function jobPostedAtTime(job: JobPosting): number {
+  if (!job.postedAt) return Number.NEGATIVE_INFINITY;
+  const timestamp = new Date(job.postedAt).getTime();
+  return Number.isNaN(timestamp) ? Number.NEGATIVE_INFINITY : timestamp;
+}
+
+/** Most recent posting first; undated/invalid dates go last. */
+export function compareJobsByRecency(a: JobPosting, b: JobPosting): number {
+  const aTime = jobPostedAtTime(a);
+  const bTime = jobPostedAtTime(b);
+  if (aTime === bTime) return 0;
+  if (aTime === Number.NEGATIVE_INFINITY) return 1;
+  if (bTime === Number.NEGATIVE_INFINITY) return -1;
+  return bTime - aTime;
+}
+
+/** Most recent first; equal/missing dates fall back to match score. */
+export function compareScoredJobsByRecency(a: ScoredJob, b: ScoredJob): number {
+  const byRecency = compareJobsByRecency(a.job, b.job);
+  return byRecency !== 0
+    ? byRecency
+    : b.evaluation.matchScore - a.evaluation.matchScore;
 }
 
 export function sanitizeEvaluation(

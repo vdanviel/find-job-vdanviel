@@ -115,6 +115,27 @@ Deno.test("formatPositionJob includes title, link, score and description", () =>
   assertStringIncludes(text, "Por quê: skill A; skill B");
 });
 
+// Objective: a job message shows the posting date, or "não informada" when missing/invalid.
+Deno.test("formatPositionJob shows posted date or não informada", () => {
+  // Arrange
+  const dated = sampleJob(1);
+  dated.job.postedAt = "2026-12-10T15:04:05.000Z";
+  const undated = sampleJob(2);
+  const invalid = sampleJob(3);
+  invalid.job.postedAt = "not-a-date";
+
+  // Assert
+  assertStringIncludes(formatPositionJob(dated, 1), "Publicada: 10/12/2026");
+  assertStringIncludes(
+    formatPositionJob(undated, 2),
+    "Publicada: não informada",
+  );
+  assertStringIncludes(
+    formatPositionJob(invalid, 3),
+    "Publicada: não informada",
+  );
+});
+
 // Objective: recruiter e-mail is shown only when present.
 Deno.test("formatPositionJob shows recruiter e-mail only when present", () => {
   // Arrange

@@ -38,7 +38,7 @@ src/
     ├── types.ts                     # JobPosting, ScraperQuery, Scraper interfaces
     ├── ScraperManager.ts            # Concurrent scrapers, error isolation, dedup
     ├── contactExtractor.ts          # Email extraction from descriptions/metadata
-    └── [30 scraper implementations] # Brazil + international sources
+    └── [32 scraper implementations] # Brazil + international sources
 ```
 
 ---
@@ -140,10 +140,12 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
   `/daily`, `/status`, `/stats`, `/prune`, `/delete` (inline confirmation;
   deletes all `seen_jobs`, `applications`, `sent_emails` in one transaction,
   preserving `profile_cache` and `telegram_chats`)
-- **`/positions`**: top-scored jobs without the `MIN_MATCH_SCORE` filter (bare =
-  your profile, with a term = that area), 5 at a time; skips contact enrichment
-  (`skipContactEnrichment`), records nothing as seen (`recordSeen: false`), and
-  caps evaluations at 50 after a heuristic pre-rank (`maxEvaluations`)
+- **`/positions`**: most recent jobs first (`postedAt` descending; jobs without
+  a valid date go last, match score breaks ties) without the `MIN_MATCH_SCORE`
+  filter (bare = your profile, with a term = that area), 5 at a time; skips
+  contact enrichment (`skipContactEnrichment`), records nothing as seen
+  (`recordSeen: false`), and caps evaluations at the 50 most recent jobs
+  (`recentFirst` + `maxEvaluations`)
 - **`/refresh`**: force-rebuilds `data/cv.md` from the PDF and replies with
   status + current profile; forces a profile reload (cache bypass) only when the
   conversion status is `converted`, otherwise reloads normally; see CV-Driven
@@ -157,7 +159,7 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 
 ---
 
-## Scrapers (30 sources)
+## Scrapers (32 sources)
 
 ### Brazil
 
@@ -198,6 +200,13 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
 | Working Nomads   | working-nomads  | Public feed (local keyword filter)                               |
 | 4 Day Week       | 4dayweek        | Public API v2 (no key)                                           |
 | Hacker News      | hacker-news     | Algolia + Firebase (no key); latest "Who is hiring" thread       |
+
+### API Aggregators & Scraped Boards (opt-in by env)
+
+| Scraper | Source  | Kind (API vs Scraping) + Config                                                                      |
+| ------- | ------- | ---------------------------------------------------------------------------------------------------- |
+| Adzuna  | adzuna  | **API** REST/JSON (`/jobs/br/search/1`); `ADZUNA_APP_ID`+`ADZUNA_APP_KEY`, `ADZUNA_COUNTRY=br`       |
+| JSearch | jsearch | **API** via RapidAPI (Google Jobs); `JSEARCH_API_KEY`. Free Basic = 200 req/month → 1 request/search |
 
 **Not implemented (no reliable public API, validated 2026-12-10):** Catho and
 Vagas.com.br (HTML-only, anti-bot), APInfo (HTML + aggressive rate limit),
@@ -271,7 +280,7 @@ credentials. Canonical names are fixed by AWS SDK v3; do not invent aliases.
                             ▼
 ┌─────────────┐     ┌──────────────┐     ┌─────────────┐
 │  Scrapers   │◀───│ ScraperManager │───▶│  JobPosting[]│
-│ (30 sources)│     │ (concurrent)   │     │ (normalized) │
+│ (32 sources)│     │ (concurrent)   │     │ (normalized) │
 └─────────────┘     └──────────────┘     └──────┬──────┘
                                                  │
                             ┌────────────────────┘
@@ -438,7 +447,7 @@ See `terraform/README.md` for:
 
 - **Interface**:
   `Scraper { name, source, search(query): Promise<JobPosting[]> }`
-- **Factory**: `createDefaultScrapers()` returns array of 30 scrapers
+- **Factory**: `createDefaultScrapers()` returns array of 32 scrapers
 - **Error isolation**: `Promise.allSettled` - one scraper failure doesn't stop
   others
 - **Normalization**: `normalizeAndDedupeJobs()` - by id, canonical URL,

@@ -57,9 +57,10 @@ matching the job: `data/cv/CV_PTBR.pdf` for Portuguese-language jobs and
     requests go to every registered chat.
   - Commands: `/start`, `/help`, `/id`, `/profile`, `/refresh`, `/positions`,
     `/daily`, `/status`, `/stats`, `/prune`, `/delete`.
-  - `/positions` (bare or with a term) returns the top-scored jobs for your
-    profile without the `MIN_MATCH_SCORE` filter, paged 5 at a time; it does not
-    enrich contacts or record jobs as seen.
+  - `/positions` (bare or with a term) returns the most recent jobs for your
+    profile (`postedAt` descending; undated jobs last) without the
+    `MIN_MATCH_SCORE` filter, paged 5 at a time; it does not enrich contacts or
+    record jobs as seen.
   - Free conversation and natural-language job search.
   - Brazil + abroad searches.
   - Notifications for queued/sent/failed/duplicate/skipped applications, daily
@@ -597,10 +598,11 @@ your provider. `SMTP_FROM` falls back to `SMTP_USER`. With `SMTP_AUTH=false`,
    is missing/not a file, has no extractable text, or extraction fails, existing
    `data/cv.md` is kept and the reply includes a warning. See the `data/cv.md`,
    `data/cv.pdf` section below for statuses.
-8. `/positions` lists the top-scored jobs (bare: your profile, or a term such as
-   `/positions financeiro`) without the `MIN_MATCH_SCORE` filter, paged 5 at a
+8. `/positions` lists the most recent jobs first (bare: your profile, or a term
+   such as `/positions financeiro`; `postedAt` descending, undated jobs last,
+   match score breaks ties) without the `MIN_MATCH_SCORE` filter, paged 5 at a
    time. It skips contact enrichment, records nothing as seen, and caps
-   evaluations at `POSITIONS_LIMIT` (50) after a cheap heuristic pre-rank.
+   evaluations at `POSITIONS_LIMIT` (50) most recent jobs.
 
 ---
 
