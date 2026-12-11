@@ -488,7 +488,7 @@ function registerHandlers(telegram: Bot): void {
         "/refresh - reler cv.pdf, recriar cv.md e reextrair perfil",
         "/positions - vagas mais recentes do seu perfil, 5 em 5 (botão próxima página)",
         "/positions <área> - vagas de uma área, ex: /positions financeiro",
-        "/daily - executar rotina diária agora",
+        "/daily - executar rotina diária agora (vagas mais recentes primeiro)",
         "/status - status, contagens e configuração",
         "/stats - contagens locais",
         "/prune - apagar vagas vistas há mais de 1 mês",

@@ -100,7 +100,10 @@ Daily Routine (Deno.cron @ DAILY_CRON, default 0 9 * * *)
   2. ScraperManager runs all scrapers concurrently (Promise.allSettled)
   3. Normalize + deduplicate jobs (by id, canonical URL, title+company)
   4. For each job: score match (0-100), extract contact emails (incl. page fetch)
-  5. No score filter: queue every job with a contact email (MAX_JOBS_PER_RUN, default 50)
+  5. No score filter: queue every job with a contact email; unseen jobs are
+     processed most recent first (`postedAt` descending, undated last, match
+     score breaks ties) and the MAX_JOBS_PER_RUN cap (default 50) applies to
+     the most recent unseen jobs — same ordering as `/positions`
   6. Generate cover letter in job's language
   7. Publish validated job_application message to SQS
 ```

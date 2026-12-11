@@ -95,6 +95,13 @@ export interface DailyRoutineOptions {
   sqs?: SQSService;
   query?: string;
   notify?: (text: string) => Promise<void>;
+  /**
+   * Process unseen jobs most recent first (`postedAt` descending; jobs
+   * without a valid date go last, match score breaks ties) — including
+   * which jobs fall within MAX_JOBS_PER_RUN — like /positions.
+   * Defaults to true; set false to keep scraper-return order.
+   */
+  recentFirst?: boolean;
 }
 
 export const jobEvaluationSchema = {
@@ -180,7 +187,21 @@ export async function runDailyRoutine(
   const unseenJobs = scrapedJobs.filter((job) => !hasSeenJob(job.id));
   result.alreadySeen = scrapedJobs.length - unseenJobs.length;
   result.newJobs = unseenJobs.length;
-  const jobsToEvaluate = unseenJobs.slice(0, maxJobs);
+  // Most recent first (like /positions): sort BEFORE the MAX_JOBS_PER_RUN
+  // slice so the cap selects the most recent unseen jobs, not whichever the
+  // scrapers happened to return first. Heuristic score breaks date ties
+  // here; Phase B re-sorts ties by the evaluated match score.
+  const recentFirst = options.recentFirst !== false;
+  const orderedJobs = recentFirst
+    ? [...unseenJobs].sort((a, b) => {
+      const byRecency = compareJobsByRecency(a, b);
+      return byRecency !== 0
+        ? byRecency
+        : heuristicEvaluation(profile, b).matchScore -
+          heuristicEvaluation(profile, a).matchScore;
+    })
+    : unseenJobs;
+  const jobsToEvaluate = orderedJobs.slice(0, maxJobs);
   console.info(
     `[daily] scraped=${result.scraped} new=${result.newJobs} alreadySeen=${result.alreadySeen} evaluating=${jobsToEvaluate.length} approvalRequired=${env.REQUIRE_TELEGRAM_APPROVAL}`,
   );
@@ -209,8 +230,13 @@ export async function runDailyRoutine(
   const outcomes = preparedJobs.flatMap((settled) =>
     settled.status === "fulfilled" ? [settled.value] : []
   );
+  if (recentFirst) {
+    // Date ties (incl. undated jobs) fall back to the evaluated match score.
+    outcomes.sort((a, b) => compareScoredJobsByRecency(a, b));
+  }
 
-  // Phase B (sequential, original order): cover letters + SQS publishing.
+  // Phase B (sequential, most-recent-first order when recentFirst):
+  // cover letters + SQS publishing.
   for (const [index, outcome] of outcomes.entries()) {
     const { job, evaluation, contactEmail } = outcome;
     if (outcome.error) {

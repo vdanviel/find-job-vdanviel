@@ -853,6 +853,120 @@ Deno.test("runDailyRoutine evaluates at most MAX_JOBS_PER_RUN of 150 scraped job
   }
 });
 
+// Objective: the daily routine processes/queues unseen jobs most recent
+// first (`postedAt` descending, undated last) like /positions, regardless of
+// the order the scrapers returned them in.
+Deno.test("runDailyRoutine queues jobs most recent first", async () => {
+  // Arrange
+  closeDatabase();
+  await initDatabase(":memory:");
+  const previousMin = Deno.env.get("MIN_MATCH_SCORE");
+  const previousMax = Deno.env.get("MAX_JOBS_PER_RUN");
+  Deno.env.set("MIN_MATCH_SCORE", "10");
+  Deno.env.set("MAX_JOBS_PER_RUN", "50");
+  const sent: JobApplicationMessage[] = [];
+  // hr@kitchenco.com: example.com is a blocked domain in contactExtractor.
+  const withContact = (job: JobPosting): JobPosting => ({
+    ...job,
+    contactEmails: ["hr@kitchenco.com"],
+    contactEmail: "hr@kitchenco.com",
+  });
+
+  try {
+    // Act
+    const result = await runDailyRoutine({
+      profileExtractor: fakeProfileExtractor(),
+      llm: fakeLlm(90, true),
+      scraperManager: fakeScraperManager([
+        withContact(fakeJob(41, "2026-12-01T10:00:00.000Z")), // oldest
+        withContact(fakeJob(42, "2026-12-10T10:00:00.000Z")), // newest
+        withContact(fakeJob(43, "2026-12-05T10:00:00.000Z")), // middle
+        withContact(fakeJob(44)), // undated -> last
+      ]),
+      sqs: fakeSqs(sent),
+      notify: () => Promise.resolve(),
+    });
+
+    // Assert
+    assertEquals(result.queued, 4);
+    assertEquals(sent.map((application) => application.jobId), [
+      "fake-job-42",
+      "fake-job-43",
+      "fake-job-41",
+      "fake-job-44",
+    ]);
+    assertEquals(
+      result.applications.map((application) => application.jobId),
+      ["fake-job-42", "fake-job-43", "fake-job-41", "fake-job-44"],
+    );
+    assertEquals(result.matchingJobs.map((scored) => scored.job.id), [
+      "fake-job-42",
+      "fake-job-43",
+      "fake-job-41",
+      "fake-job-44",
+    ]);
+  } finally {
+    if (previousMin === undefined) Deno.env.delete("MIN_MATCH_SCORE");
+    else Deno.env.set("MIN_MATCH_SCORE", previousMin);
+    if (previousMax === undefined) Deno.env.delete("MAX_JOBS_PER_RUN");
+    else Deno.env.set("MAX_JOBS_PER_RUN", previousMax);
+    closeDatabase();
+  }
+});
+
+// Objective: the MAX_JOBS_PER_RUN cap in the daily routine applies to the
+// most recent unseen jobs, not the first ones the scrapers returned.
+Deno.test("runDailyRoutine cap selects most recent unseen jobs", async () => {
+  // Arrange
+  closeDatabase();
+  await initDatabase(":memory:");
+  const previousMin = Deno.env.get("MIN_MATCH_SCORE");
+  const previousMax = Deno.env.get("MAX_JOBS_PER_RUN");
+  Deno.env.set("MIN_MATCH_SCORE", "10");
+  Deno.env.set("MAX_JOBS_PER_RUN", "2");
+  const sent: JobApplicationMessage[] = [];
+  // hr@kitchenco.com: example.com is a blocked domain in contactExtractor.
+  const withContact = (job: JobPosting): JobPosting => ({
+    ...job,
+    contactEmails: ["hr@kitchenco.com"],
+    contactEmail: "hr@kitchenco.com",
+  });
+
+  try {
+    // Act
+    const result = await runDailyRoutine({
+      profileExtractor: fakeProfileExtractor(),
+      llm: fakeLlm(90, true),
+      scraperManager: fakeScraperManager([
+        withContact(fakeJob(51, "2026-12-01T10:00:00.000Z")), // oldest
+        withContact(fakeJob(52, "2026-12-05T10:00:00.000Z")), // middle
+        withContact(fakeJob(53, "2026-12-10T10:00:00.000Z")), // newest
+        withContact(fakeJob(54)), // undated -> beyond the cap
+      ]),
+      sqs: fakeSqs(sent),
+      notify: () => Promise.resolve(),
+    });
+
+    // Assert
+    assertEquals(result.evaluated, 2);
+    assertEquals(result.queued, 2);
+    assertEquals(sent.map((application) => application.jobId), [
+      "fake-job-53",
+      "fake-job-52",
+    ]);
+    assertEquals(hasSeenJob("fake-job-53"), true);
+    assertEquals(hasSeenJob("fake-job-52"), true);
+    assertEquals(hasSeenJob("fake-job-51"), false);
+    assertEquals(hasSeenJob("fake-job-54"), false);
+  } finally {
+    if (previousMin === undefined) Deno.env.delete("MIN_MATCH_SCORE");
+    else Deno.env.set("MIN_MATCH_SCORE", previousMin);
+    if (previousMax === undefined) Deno.env.delete("MAX_JOBS_PER_RUN");
+    else Deno.env.set("MAX_JOBS_PER_RUN", previousMax);
+    closeDatabase();
+  }
+});
+
 // Objective: with no LLM, there is no score gate either -- every evaluated
 // job goes through the contact check. Neither job here has a usable contact
 // (one has none and its page is unreachable; the other's hr@example.com is
